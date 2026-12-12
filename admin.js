@@ -463,6 +463,74 @@ smtpTestForm.addEventListener("submit", async (event) => {
   }
 });
 
+function formatBytes(bytes) {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function setBackupMessage(message, type = "info") {
+  const el = document.getElementById("backupMessage");
+  el.textContent = message;
+  el.dataset.type = type;
+}
+
+async function loadBackups() {
+  const tbody = document.getElementById("backupsTableBody");
+  try {
+    const { backups, keep, intervalHours } = await apiRequest("/admin/backups");
+    document.getElementById("backupInfo").textContent = intervalHours > 0
+      ? `Automatic backups run about every ${intervalHours} hour(s); the newest ${keep} are kept.`
+      : `Automatic backups are off (BACKUP_INTERVAL_HOURS=0). Manual backups keep the newest ${keep}.`;
+
+    tbody.innerHTML = "";
+    if (!backups.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="admin-empty">No backups yet.</td></tr>';
+      return;
+    }
+
+    for (const backup of backups) {
+      const row = document.createElement("tr");
+      const nameCell = document.createElement("td");
+      nameCell.textContent = backup.name;
+      const createdCell = document.createElement("td");
+      createdCell.textContent = formatCreatedAt(backup.createdAt);
+      const sizeCell = document.createElement("td");
+      sizeCell.textContent = formatBytes(backup.size);
+      const linkCell = document.createElement("td");
+      const link = document.createElement("a");
+      link.className = "back-link";
+      link.href = `${API_BASE_URL}/admin/backups/${encodeURIComponent(backup.name)}`;
+      link.textContent = "Download";
+      linkCell.appendChild(link);
+      row.append(nameCell, createdCell, sizeCell, linkCell);
+      tbody.appendChild(row);
+    }
+  } catch (error) {
+    tbody.innerHTML = "";
+    setBackupMessage(error.message, "error");
+  }
+}
+
+document.getElementById("backupNowBtn").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  setBackupMessage("Creating backup...");
+  try {
+    const { name } = await apiRequest("/admin/backups", { method: "POST", body: "{}" });
+    setBackupMessage(`Created ${name}.`, "success");
+    await loadBackups();
+  } catch (error) {
+    setBackupMessage(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function initializeAdminConsole() {
   const allowed = await checkAdminAccess();
   if (!allowed) {
@@ -470,7 +538,7 @@ async function initializeAdminConsole() {
   }
 
   setMessage("Loading users...");
-  await Promise.all([loadUsers(), loadSmtpSettings()]);
+  await Promise.all([loadUsers(), loadSmtpSettings(), loadBackups()]);
   setMessage("Admin console ready.", "success");
 }
 

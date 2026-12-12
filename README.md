@@ -8,7 +8,12 @@ Simple browser-based finance tracker with:
 - **Drag-and-drop account ordering** - Reorder accounts by dragging them above or below each other
 - **Email sign-in** - Passwordless login with a one-time code or magic link; SMTP is configured in the Admin Console
 - **Registration with name and email** - New users provide first name, last name, and a verified email
-- **Previous / current / following month panels** - Three collapsible transaction lists on the right
+- **Previous / current / following month panels** - Three collapsible transaction lists on the right, each with income, expense, and net totals
+- **Email alerts (opt-in)** - Each user can turn on negative balance warnings and upcoming bill reminders from their Profile page
+- **Monthly budgets** - Set spending limits per category on the Categories page with progress bars
+- **Profile page** - Edit your name, verify a new email, manage alerts, export all your data, or delete your account
+- **Safer saving & persistent sessions** - Conflict-aware saves and sign-in that survives restarts
+- **Database backups** - Automatic daily backups plus on-demand backup and download for administrators
 - **Linked transfers** - Transfer money between accounts (creates matching transactions)
 - Calendar view with daily totals and running balance
 - **Income vs Expenses graph** - Visualize financial trends over time
@@ -130,6 +135,19 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 - The SMTP password is stored encrypted in the database. The encryption key is generated in `.settings.key` next to the database file (keep it on the same volume), or set `SETTINGS_ENCRYPTION_KEY` yourself.
 - Optional environment variable defaults (used when nothing is saved in the admin console): `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `BASE_URL`.
 
+### Email Alerts, Profile & Budgets
+- Open **👤 Profile** (top bar) to edit your name, change your email (a code is emailed to verify it), export all of your data as JSON, or delete your account.
+- **Email alerts are opt-in per user** and need SMTP enabled by an administrator plus a verified email on your account. On the Profile page you can turn on:
+  - **Negative balance warning** - emails you when an account is projected to go below zero within the next 60 days. It is sent once per episode and re-arms after the balance recovers.
+  - **Upcoming bill reminders** - one digest email per day listing expenses due a chosen number of days ahead (0-14, default 2). Transfers between your own accounts are not counted as bills.
+  - Use **Send me a test email** to preview an alert. Alerts are checked every 30 minutes; bill reminders are sent after 6 AM server time (set `TZ` for your time zone).
+- On the **Categories** page, **Monthly Budgets** lets you set a limit for any category (or merchant, depending on *Group by*). Progress is shown for the selected month (or the current month in time-range view): green, amber at 80%, red when over.
+
+### Backups & Data Safety
+- Administrators get automatic database backups (`BACKUP_INTERVAL_HOURS`, default 24, set 0 to turn off; `BACKUP_KEEP`, default 7) stored in `backups/` next to the database, plus **Back up now** and downloads in the Admin Console. Backups include all users' data and password hashes, so keep them private. They do not include `.settings.key`, which encrypts the saved SMTP password.
+- Saving is conflict-aware: if the same data is changed in another window or device, your out-of-date change is not applied; the latest data is loaded instead and you are told.
+- Sessions are stored in the database, so users stay signed in when the server restarts.
+
 ### Payee & Description Management
 - Click the **📝 (notebook)** icon in the accounts header to manage saved payees and descriptions
 - Switch between **Payees** and **Descriptions** tabs
@@ -202,7 +220,7 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 ### Layout
 - The **Add Transaction** window is shown above the **Transactions** window below the calendar.
 - On smaller screens, these windows collapse into a single-column stacked layout.
-- The right side shows three collapsible panels with the **previous**, **current**, and **following** month's transactions. Click a row to jump to that date.
+- The right side shows three collapsible panels with the **previous**, **current**, and **following** month's transactions and their income / expense / net totals. Click a row to jump to that date.
 
 ## Release Notes
 

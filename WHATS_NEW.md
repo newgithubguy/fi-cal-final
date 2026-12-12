@@ -1,6 +1,26 @@
 # What's New
 
-## Latest Updates (v1.5.0)
+## Latest Updates (v1.6.0)
+
+**Email Alerts (you choose):**
+- New **Profile** page (👤 Profile in the top bar). Turn on a **negative balance warning** and/or **upcoming bill reminders**. Both are off until you switch them on, and you can turn them off any time.
+- Bill reminders are one email a day listing what is due, sent a number of days before (you pick 0-14; the default is 2). Transfers between your own accounts are not treated as bills.
+- Use **Send me a test email** to see exactly what an alert looks like.
+
+**Budgets & Totals:**
+- On the Categories page, set a **monthly budget** for any category or merchant. Bars turn amber at 80% and red when you go over.
+- Each month panel on the right now shows **Income, Expenses, and Net** for that month.
+
+**Your Data:**
+- **Download my data** on the Profile page exports everything you have as a file. You can also delete your own account there.
+- Administrators get **automatic daily database backups**, a **Back up now** button, and downloads in the Admin Console.
+
+**Safer & Smoother:**
+- Changes are saved more safely: if you edit in two windows or devices at once, the app now warns you and loads the latest data instead of silently overwriting it.
+- You stay signed in even when the server restarts.
+- You can change your name and verified email yourself on the Profile page.
+
+## Previous Updates (v1.5.0)
 
 **Email Sign-in & Registration:**
 - Sign in with your email address using a 6-digit code or a one-click magic link.

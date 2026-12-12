@@ -29,7 +29,7 @@ services:
       context: https://github.com/newgithubguy/fi-cal-final.git#main
       dockerfile: Dockerfile
       args:
-        APP_VERSION: "1.5.0"
+        APP_VERSION: "1.6.0"
     container_name: finance-calendar-mobile
     ports:
       - "8081:3000"
@@ -40,7 +40,7 @@ services:
       - NODE_ENV=production
       - DB_PATH=/data/finance.db
       - SESSION_SECRET=change-this-to-random-secret-in-production
-      - APP_VERSION=1.5.0
+      - APP_VERSION=1.6.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', (r) => {if (r.statusCode !== 200) process.exit(1)})"]
@@ -67,7 +67,7 @@ volumes:
 3. If updates are still stale, enable a no-cache rebuild and redeploy.
 4. Hard refresh the browser.
 
-Recent updates (v1.5.0) include email sign-in (one-time code / magic link) with SMTP settings in the Admin Console, registration with first name, last name and email, drag-and-drop account ordering, and previous/current/following month transaction panels.
+Recent updates (v1.6.0) include opt-in email alerts (negative balance warnings and bill reminders), a Profile page, monthly budgets, conflict-aware saving, sessions that survive restarts, and automatic database backups. Earlier (v1.5.0): email sign-in with SMTP settings in the Admin Console, registration with first name, last name and email, drag-and-drop account ordering, and previous/current/following month transaction panels.
 
 ## Security Note
 

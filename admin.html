@@ -6,7 +6,7 @@
   <title>Admin Console - Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.5.0" />
+  <link rel="stylesheet" href="styles.css?v=1.6.0" />
 </head>
 <body class="admin-page">
   <main class="admin-shell">
@@ -166,6 +166,49 @@
           Save your settings first; the test uses the saved values. The SMTP password is stored encrypted and is never shown again.
           Anyone can sign in with an email address (a new account is created on first sign-in), but email sign-in never grants admin access: admins use the password-based admin login.
         </p>
+      </section>
+    </section>
+
+    <section class="card admin-layout">
+      <section class="admin-panel">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Backups</p>
+            <h2>Database backups</h2>
+          </div>
+        </div>
+        <p id="backupInfo" class="admin-user-meta"></p>
+        <button id="backupNowBtn" type="button" class="graph-link admin-submit-btn">Back up now</button>
+        <p class="admin-user-meta">Backups include every user's data and password hashes. Keep downloaded copies private. They do not include the encryption key file used for the saved SMTP password.</p>
+      </section>
+
+      <section class="admin-panel admin-panel-wide">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Available copies</p>
+            <h2>Backups</h2>
+          </div>
+        </div>
+
+        <p id="backupMessage" class="admin-message" aria-live="polite"></p>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Backup</th>
+                <th>Created</th>
+                <th>Size</th>
+                <th>Download</th>
+              </tr>
+            </thead>
+            <tbody id="backupsTableBody">
+              <tr>
+                <td colspan="4" class="admin-empty">Loading backups...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
     </section>
   </main>

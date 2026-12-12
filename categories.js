@@ -359,6 +359,15 @@ function populateYearSelect() {
   ).join('');
 }
 
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function renderCategoryList(container, categoryMap, total) {
   if (categoryMap.size === 0) {
     container.innerHTML = '<p class="empty-message">No transactions found</p>';
@@ -374,7 +383,7 @@ function renderCategoryList(container, categoryMap, total) {
     html += `
       <div class="category-row">
         <div class="category-info">
-          <span class="category-name">${category}</span>
+          <span class="category-name">${escapeHtml(category)}</span>
           <span class="category-amount">${formatCurrency(amount)}</span>
         </div>
         <div class="category-bar-container">
@@ -391,6 +400,7 @@ function renderCategoryList(container, categoryMap, total) {
 
 function updateCharts() {
   let categoryData;
+  renderBudgets();
   
   if (viewMode === "timeRange") {
     const days = parseInt(timeRangeSelect.value);
@@ -524,6 +534,189 @@ function updateCharts() {
   }
 }
 
+// Monthly budgets: a spending limit per category (or merchant) for the active account.
+const budgetList = document.getElementById("budgetList");
+const budgetSubtitle = document.getElementById("budgetSubtitle");
+const budgetMessage = document.getElementById("budgetMessage");
+const budgetForm = document.getElementById("budgetForm");
+const budgetCategory = document.getElementById("budgetCategory");
+const budgetCategoryLabel = document.getElementById("budgetCategoryLabel");
+const budgetLimit = document.getElementById("budgetLimit");
+let budgets = [];
+
+function setBudgetMessage(text, type = "info") {
+  budgetMessage.textContent = text;
+  budgetMessage.dataset.type = type;
+}
+
+async function budgetRequest(path, options = {}) {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.error || 'Request failed');
+  }
+  return data;
+}
+
+async function loadBudgetsFromAPI() {
+  if (!activeAccountId && accounts[0]) {
+    activeAccountId = accounts[0].id;
+  }
+  if (!activeAccountId) {
+    return [];
+  }
+
+  try {
+    return await budgetRequest(`/budgets?accountId=${encodeURIComponent(activeAccountId)}`);
+  } catch (error) {
+    console.error('Error loading budgets:', error);
+    return [];
+  }
+}
+
+function getBudgetMonth() {
+  if (viewMode === "month") {
+    return { year: parseInt(yearSelect.value), month: parseInt(monthSelect.value) };
+  }
+  const now = new Date();
+  return { year: now.getFullYear(), month: now.getMonth() };
+}
+
+function renderBudgets() {
+  if (!budgetList) {
+    return;
+  }
+
+  const { year, month } = getBudgetMonth();
+  const monthLabel = new Date(year, month, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const groupLabel = groupBy === 'merchant' ? 'merchant / account' : 'description';
+  budgetSubtitle.textContent = `${monthLabel} spending against your limits, by ${groupLabel}.`;
+  budgetCategoryLabel.textContent = groupBy === 'merchant' ? 'Merchant / Account' : 'Category';
+
+  const spentByCategory = prepareMonthCategoryData(year, month).expensesByCategory;
+  const activeBudgets = budgets.filter((budget) => budget.groupBy === groupBy);
+
+  budgetList.replaceChildren();
+  if (!activeBudgets.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-message';
+    empty.textContent = 'No budgets yet. Pick a category below and set a monthly limit.';
+    budgetList.appendChild(empty);
+  }
+
+  for (const budget of activeBudgets) {
+    const spent = spentByCategory.get(budget.category) || 0;
+    const percent = budget.monthlyLimit > 0 ? (spent / budget.monthlyLimit) * 100 : 0;
+    const state = percent > 100 ? 'over' : percent >= 80 ? 'warn' : 'ok';
+
+    const row = document.createElement('div');
+    row.className = `budget-row budget-${state}`;
+
+    const top = document.createElement('div');
+    top.className = 'budget-row-top';
+    const name = document.createElement('span');
+    name.className = 'category-name';
+    name.textContent = budget.category;
+    const amounts = document.createElement('span');
+    amounts.className = 'budget-amounts';
+    amounts.textContent = `${formatCurrency(spent)} of ${formatCurrency(budget.monthlyLimit)}`;
+    top.append(name, amounts);
+
+    const track = document.createElement('div');
+    track.className = 'budget-track';
+    const fill = document.createElement('div');
+    fill.className = 'budget-fill';
+    fill.style.width = `${Math.min(percent, 100)}%`;
+    track.appendChild(fill);
+
+    const bottom = document.createElement('div');
+    bottom.className = 'budget-row-bottom';
+    const status = document.createElement('span');
+    status.textContent = percent > 100
+      ? `Over by ${formatCurrency(spent - budget.monthlyLimit)}`
+      : `${formatCurrency(budget.monthlyLimit - spent)} left (${Math.round(percent)}% used)`;
+    const actions = document.createElement('span');
+    actions.className = 'budget-actions';
+
+    const editButton = document.createElement('button');
+    editButton.type = 'button';
+    editButton.textContent = 'Edit';
+    editButton.addEventListener('click', () => {
+      budgetCategory.value = budget.category;
+      budgetLimit.value = budget.monthlyLimit;
+      budgetLimit.focus();
+    });
+
+    const removeButton = document.createElement('button');
+    removeButton.type = 'button';
+    removeButton.textContent = 'Remove';
+    removeButton.addEventListener('click', async () => {
+      try {
+        await budgetRequest(`/budgets/${encodeURIComponent(budget.id)}`, { method: 'DELETE' });
+        budgets = budgets.filter((item) => item.id !== budget.id);
+        setBudgetMessage('Budget removed.', 'success');
+        renderBudgets();
+      } catch (error) {
+        setBudgetMessage(error.message, 'error');
+      }
+    });
+
+    actions.append(editButton, removeButton);
+    bottom.append(status, actions);
+    row.append(top, track, bottom);
+    budgetList.appendChild(row);
+  }
+
+  // Offer every expense category seen in the last year (plus any that already have a budget).
+  const candidates = new Map(prepareCategoryData(365).expensesByCategory);
+  for (const [category, amount] of spentByCategory) {
+    candidates.set(category, Math.max(candidates.get(category) || 0, amount));
+  }
+  for (const budget of activeBudgets) {
+    if (!candidates.has(budget.category)) {
+      candidates.set(budget.category, 0);
+    }
+  }
+
+  const previous = budgetCategory.value;
+  budgetCategory.replaceChildren();
+  for (const [category] of Array.from(candidates.entries()).sort((a, b) => b[1] - a[1])) {
+    const option = document.createElement('option');
+    option.value = category;
+    option.textContent = category;
+    budgetCategory.appendChild(option);
+  }
+  if (previous && candidates.has(previous)) {
+    budgetCategory.value = previous;
+  }
+  budgetForm.querySelector('button[type="submit"]').disabled = candidates.size === 0;
+}
+
+budgetForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  try {
+    await budgetRequest('/budgets', {
+      method: 'PUT',
+      body: JSON.stringify({
+        accountId: activeAccountId,
+        groupBy,
+        category: budgetCategory.value,
+        monthlyLimit: Number(budgetLimit.value)
+      })
+    });
+    budgets = await loadBudgetsFromAPI();
+    budgetLimit.value = '';
+    setBudgetMessage('Budget saved.', 'success');
+    renderBudgets();
+  } catch (error) {
+    setBudgetMessage(error.message, 'error');
+  }
+});
+
 // Event listeners
 timeRangeSelect.addEventListener('change', updateCharts);
 
@@ -571,6 +764,7 @@ async function initialize() {
     accounts = await loadAccountsFromAPI();
     activeAccountId = await loadActiveAccountIdFromAPI();
     transactions = selectActiveAccountTransactions();
+    budgets = await loadBudgetsFromAPI();
     populateYearSelect();
     monthSelect.value = new Date().getMonth();
     updateCharts();

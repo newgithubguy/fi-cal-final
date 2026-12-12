@@ -47,7 +47,7 @@ docker compose logs -f
 
 - SQLite path in container: `/data/finance.db`
 - Docker volume: `finance-calendar-mobile-data`
-- The volume also holds `.settings.key`, which encrypts the SMTP password saved in the Admin Console. Keep the volume (or set `SETTINGS_ENCRYPTION_KEY`) so email sign-in keeps working across rebuilds.
+- The volume also holds `.settings.key` (encrypts the SMTP password saved in the Admin Console), `.session.secret` (used when `SESSION_SECRET` is not set), and `backups/` (automatic database backups; tune with `BACKUP_INTERVAL_HOURS` and `BACKUP_KEEP`). Keep the volume (or set `SETTINGS_ENCRYPTION_KEY` / `SESSION_SECRET`) so email sign-in and sessions keep working across rebuilds.
 
 ## Rebuild After Updates
 
@@ -84,6 +84,8 @@ Then hard refresh your browser:
 
 ## Recent Updates
 
+- Opt-in email alerts (negative balance warnings, bill reminders), Profile page, monthly budgets, month totals
+- Conflict-aware saving, persistent sessions, automatic database backups (`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`)
 - Email sign-in (one-time code / magic link) with SMTP configured in the Admin Console (optional `SMTP_*` and `BASE_URL` environment variables)
 - Registration with first name, last name and a verified email
 - Drag-and-drop account ordering

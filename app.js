@@ -1787,31 +1787,126 @@ async function loadAccountsFromAPI() {
       message: `Failed to load accounts: ${error.message}`, 
       type: 'error'
     });
-    return [];
+    // null (not an empty list) so a failed load can never be mistaken for "no accounts yet".
+    return null;
   }
 }
 
-async function saveAccountsToAPI() {
-  try {
-    // Filter out generated recurring instances before saving
-    const accountsToSave = accounts.map(account => ({
-      ...account,
-      transactions: (account.transactions || []).filter(txn => !txn.isRecurringInstance)
-    }));
-    
-    const response = await fetch(`${API_BASE_URL}/accounts`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(accountsToSave),
-      credentials: 'include'
-    });
-    if (!response.ok) {
-      throw new Error('Failed to save accounts');
-    }
-    return await response.json();
-  } catch (error) {
-    console.error('Error saving accounts:', error);
+// What the server last confirmed, so each save only sends accounts whose transactions changed.
+let accountRevisions = {};
+let savedTransactionSnapshots = {};
+let savedAccountMeta = '';
+let saveRequestChain = Promise.resolve();
+
+function canonicalTransactionsSnapshot(list) {
+  return JSON.stringify(
+    (list || [])
+      .filter((txn) => !txn.isRecurringInstance)
+      .map((txn) => ({
+        id: txn.id,
+        date: txn.date,
+        payee: txn.payee || '',
+        description: txn.description,
+        notes: txn.notes || '',
+        amount: Number(txn.amount),
+        color: normalizeTransactionColor(txn.color),
+        recurrence: txn.recurrence || 'one-time',
+        excludedDates: Array.isArray(txn.excludedDates) ? [...txn.excludedDates].sort() : [],
+        recurrenceEndDate: txn.recurrenceEndDate || null,
+        moveWeekendToFriday: txn.moveWeekendToFriday === true,
+        linkedTransactionId: txn.linkedTransactionId || null,
+        linkedAccountId: txn.linkedAccountId || null
+      }))
+      .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  );
+}
+
+function getAccountMetaSnapshot() {
+  return JSON.stringify(accounts.map((account) => [account.id, account.name, account.color || null]));
+}
+
+function rememberSavedAccounts() {
+  accountRevisions = {};
+  savedTransactionSnapshots = {};
+  for (const account of accounts) {
+    accountRevisions[account.id] = Number.isInteger(account.revision) ? account.revision : 0;
+    savedTransactionSnapshots[account.id] = canonicalTransactionsSnapshot(account.transactions);
   }
+  savedAccountMeta = getAccountMetaSnapshot();
+}
+
+async function reloadAccountsAfterConflict() {
+  showToast({
+    message: 'Your data was changed in another window or device. The latest version was loaded; your last change here was not saved.',
+    type: 'error'
+  });
+
+  const latest = await loadAccountsFromAPI();
+  if (!latest || !latest.length) {
+    return;
+  }
+
+  accounts = latest;
+  rememberSavedAccounts();
+  if (!accounts.find((account) => account.id === activeAccountId)) {
+    activeAccountId = accounts[0].id;
+  }
+  transactions = loadTransactions();
+  isDirty = false;
+  render();
+}
+
+// Resolves to 'saved' when the server has the current data, 'conflict' when another window or
+// device changed it (the latest data is reloaded), or 'failed'.
+function saveAccountsToAPI() {
+  const run = async () => {
+    const pendingSnapshots = {};
+    const payload = accounts.map((account) => {
+      const entry = { id: account.id, name: account.name, color: account.color || null };
+      const snapshot = canonicalTransactionsSnapshot(account.transactions);
+      if (savedTransactionSnapshots[account.id] !== snapshot) {
+        entry.transactions = (account.transactions || []).filter((txn) => !txn.isRecurringInstance);
+        entry.baseRevision = Number.isInteger(accountRevisions[account.id]) ? accountRevisions[account.id] : null;
+        pendingSnapshots[account.id] = snapshot;
+      }
+      return entry;
+    });
+
+    const accountMeta = getAccountMetaSnapshot();
+    if (!Object.keys(pendingSnapshots).length && accountMeta === savedAccountMeta) {
+      return 'saved';
+    }
+
+    try {
+      const response = await fetch(`${API_BASE_URL}/accounts`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        credentials: 'include'
+      });
+
+      if (response.status === 409) {
+        await reloadAccountsAfterConflict();
+        return 'conflict';
+      }
+
+      if (!response.ok) {
+        throw new Error(`Failed to save accounts (${response.status})`);
+      }
+
+      const result = await response.json();
+      Object.assign(accountRevisions, result.revisions || {});
+      Object.assign(savedTransactionSnapshots, pendingSnapshots);
+      savedAccountMeta = accountMeta;
+      return 'saved';
+    } catch (error) {
+      console.error('Error saving accounts:', error);
+      return 'failed';
+    }
+  };
+
+  saveRequestChain = saveRequestChain.then(run, run);
+  return saveRequestChain;
 }
 
 async function loadActiveAccountIdFromAPI() {
@@ -1844,28 +1939,6 @@ async function saveActiveAccountIdToAPI() {
     return await response.json();
   } catch (error) {
     console.error('Error saving active account:', error);
-  }
-}
-
-async function persistTransactionsToAPI() {
-  const activeAccount = accounts.find(acc => acc.id === activeAccountId);
-  if (activeAccount) {
-    const cleanedTransactions = transactions.filter((txn) => !txn.isRecurringInstance);
-    activeAccount.transactions = cleanedTransactions;
-    try {
-      const response = await fetch(`${API_BASE_URL}/transactions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accountId: activeAccountId, transactions: cleanedTransactions }),
-        credentials: 'include'
-      });
-      if (!response.ok) {
-        throw new Error('Failed to save transactions');
-      }
-      await saveAccountsToAPI();
-    } catch (error) {
-      console.error('Error persisting transactions:', error);
-    }
   }
 }
 
@@ -2069,6 +2142,8 @@ if (editAmountInput) {
 // Dirty flag for debounced persistence
 let isDirty = false;
 let persistTimer = null;
+let isPersisting = false;
+let hasShownSaveError = false;
 
 function markDirty() {
   isDirty = true;
@@ -2082,27 +2157,56 @@ function markDirty() {
 }
 
 async function persistChanges() {
+  persistTimer = null;
   if (!isDirty) return;
-  
+  if (isPersisting) {
+    // A save is already running; run again once it finishes.
+    persistTimer = setTimeout(persistChanges, 300);
+    return;
+  }
+
+  isPersisting = true;
+  isDirty = false;
+
   try {
     // Update active account transactions in memory
     const activeAccount = accounts.find(acc => acc.id === activeAccountId);
     if (activeAccount) {
       activeAccount.transactions = transactions;
     }
-    
-    // Save all data to API
-    await Promise.all([
-      saveAccountsToAPI(),
-      saveActiveAccountIdToAPI()
-    ]);
-    
-    isDirty = false;
+
+    const status = await saveAccountsToAPI();
+    if (status === 'saved') {
+      await saveActiveAccountIdToAPI();
+      hasShownSaveError = false;
+    } else if (status === 'failed') {
+      // Keep the changes and retry shortly. (A conflict reloads the latest data instead.)
+      isDirty = true;
+      if (!persistTimer) {
+        persistTimer = setTimeout(persistChanges, 5000);
+      }
+      if (!hasShownSaveError) {
+        hasShownSaveError = true;
+        showToast({ message: 'Could not save your changes. Retrying...', type: 'error' });
+      }
+    }
   } catch (error) {
     console.error('Error persisting changes:', error);
-    // Will retry on next change
+    isDirty = true;
+    if (!persistTimer) {
+      persistTimer = setTimeout(persistChanges, 5000);
+    }
+  } finally {
+    isPersisting = false;
   }
 }
+
+window.addEventListener('beforeunload', (event) => {
+  if (isDirty || isPersisting) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 
 function commitTransactions(nextTransactions) {
   transactions = sortTransactions(nextTransactions);
@@ -2938,6 +3042,39 @@ function renderMonthPanels() {
   });
 }
 
+function renderMonthPanelSummary(list, items) {
+  let summary = list.previousElementSibling;
+  if (!summary || !summary.classList.contains("month-panel-summary")) {
+    summary = document.createElement("div");
+    summary.className = "month-panel-summary";
+    list.before(summary);
+  }
+
+  const income = items.reduce((sum, item) => (item.amount > 0 ? sum + item.amount : sum), 0);
+  const expenses = items.reduce((sum, item) => (item.amount < 0 ? sum - item.amount : sum), 0);
+  const net = income - expenses;
+
+  const cells = [
+    ["Income", formatCurrency(income), "positive"],
+    ["Expenses", formatCurrency(expenses), "negative"],
+    ["Net", formatCurrency(net), net < 0 ? "negative" : net > 0 ? "positive" : ""]
+  ];
+
+  summary.replaceChildren(...cells.map(([label, value, tone]) => {
+    const cell = document.createElement("div");
+    cell.className = "month-panel-total";
+    const labelEl = document.createElement("span");
+    labelEl.textContent = label;
+    const valueEl = document.createElement("strong");
+    valueEl.textContent = value;
+    if (tone) {
+      valueEl.className = tone;
+    }
+    cell.append(labelEl, valueEl);
+    return cell;
+  }));
+}
+
 function renderMonthPanel(panel, monthOffset) {
   const list = panel.querySelector(".month-transaction-list");
   if (!list) {
@@ -2960,6 +3097,7 @@ function renderMonthPanel(panel, monthOffset) {
     .sort((a, b) => a.date.localeCompare(b.date) || a.description.localeCompare(b.description));
 
   list.innerHTML = "";
+  renderMonthPanelSummary(list, visibleItems);
 
   if (!visibleItems.length) {
     const empty = document.createElement("li");
@@ -3315,7 +3453,7 @@ function addAccount() {
   switchAccount(newAccount.id);
 }
 
-function deleteAccount(accountId) {
+async function deleteAccount(accountId) {
   // Prevent deletion of the main account
   if (accounts.length > 0 && accounts[0].id === accountId) {
     alert('Cannot delete the main account. You must keep at least one account.');
@@ -3328,7 +3466,25 @@ function deleteAccount(accountId) {
   if (!confirm(`Delete "${account.name}"? This will permanently delete all transactions in this account.`)) {
     return;
   }
-  
+
+  try {
+    const response = await fetch(`${API_BASE_URL}/accounts/${encodeURIComponent(accountId)}`, {
+      method: 'DELETE',
+      credentials: 'include'
+    });
+    // 404 means the server never had it (it was created and removed before saving).
+    if (!response.ok && response.status !== 404) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Request failed (${response.status})`);
+    }
+  } catch (error) {
+    console.error('Error deleting account:', error);
+    showToast({ message: `Could not delete the account: ${error.message}`, type: 'error' });
+    return;
+  }
+
+  delete accountRevisions[accountId];
+  delete savedTransactionSnapshots[accountId];
   accounts = accounts.filter(acc => acc.id !== accountId);
   delete manualTransactionsNotepad[accountId];
   delete accountQuickNotes[accountId];
@@ -4526,8 +4682,14 @@ async function initialize() {
       });
     }
     
-    // Load accounts from API
-    accounts = await loadAccountsFromAPI();
+    // Load accounts from API (null means the request failed, which must never look like "no accounts")
+    const loadedAccounts = await loadAccountsFromAPI();
+    if (loadedAccounts === null) {
+      showToast({ message: 'Could not load your data, so nothing was changed. Please refresh the page.', type: 'error' });
+      return;
+    }
+    accounts = loadedAccounts;
+    rememberSavedAccounts();
     
     // Load active account ID
     activeAccountId = await loadActiveAccountIdFromAPI();

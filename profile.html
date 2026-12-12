@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Profile - Finance Calendar</title>
+  <link rel="icon" type="image/png" href="build/icon.png" />
+  <link rel="shortcut icon" href="build/icon.ico" />
+  <link rel="stylesheet" href="styles.css?v=1.6.0" />
+</head>
+<body class="admin-page">
+  <main class="admin-shell">
+    <header class="topbar card admin-topbar">
+      <div>
+        <p class="admin-eyebrow">Your account</p>
+        <h1>Profile</h1>
+        <p class="subtitle">Update your details, choose email alerts, and manage your data.</p>
+      </div>
+      <div class="top-links-group admin-links">
+        <span id="profileUsernameDisplay" class="username-display"></span>
+        <a href="/index.html" class="back-link">Back to App</a>
+      </div>
+    </header>
+
+    <section class="card admin-layout">
+      <section class="admin-panel">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Details</p>
+            <h2>Your name</h2>
+          </div>
+        </div>
+
+        <form id="nameForm" class="admin-form">
+          <label>
+            First name
+            <input id="firstNameInput" type="text" maxlength="50" required autocomplete="given-name" />
+          </label>
+          <label>
+            Last name
+            <input id="lastNameInput" type="text" maxlength="50" required autocomplete="family-name" />
+          </label>
+          <button type="submit" class="graph-link admin-submit-btn">Save name</button>
+        </form>
+
+        <hr class="profile-divider" />
+
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Sign-in email</p>
+            <h2>Email address</h2>
+          </div>
+        </div>
+        <p id="currentEmail" class="admin-user-meta"></p>
+
+        <form id="emailForm" class="admin-form">
+          <label>
+            New email address
+            <input id="newEmailInput" type="email" maxlength="254" autocomplete="email" />
+          </label>
+          <label id="emailCodeLabel" hidden>
+            Verification code
+            <input id="emailCodeInput" type="text" inputmode="numeric" maxlength="7" autocomplete="one-time-code" />
+          </label>
+          <button id="emailSubmitBtn" type="submit" class="graph-link admin-submit-btn">Send verification code</button>
+        </form>
+        <p id="emailUnavailable" class="admin-user-meta" hidden>Email verification is not available until an administrator sets up email.</p>
+      </section>
+
+      <section class="admin-panel admin-panel-wide">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Notifications</p>
+            <h2>Email alerts</h2>
+          </div>
+        </div>
+
+        <p id="profileMessage" class="admin-message" aria-live="polite"></p>
+        <p id="alertsUnavailable" class="admin-user-meta" hidden></p>
+
+        <form id="alertsForm" class="admin-form">
+          <label class="admin-checkbox-row">
+            <input id="alertNegative" type="checkbox" />
+            <span>Warn me when an account is projected to go below zero (next 60 days)</span>
+          </label>
+          <label class="admin-checkbox-row">
+            <input id="alertBills" type="checkbox" />
+            <span>Remind me before bills are due</span>
+          </label>
+          <label>
+            Send bill reminders this many days before (0-14)
+            <input id="reminderDaysInput" type="number" min="0" max="14" value="2" />
+          </label>
+          <div class="profile-actions">
+            <button type="submit" class="graph-link admin-submit-btn">Save alert settings</button>
+            <button id="testAlertBtn" type="button" class="back-link admin-submit-btn">Send me a test email</button>
+          </div>
+          <p class="admin-user-meta">Alerts are off until you turn them on. Each warning or reminder is sent once, and you can switch them off here at any time.</p>
+        </form>
+
+        <hr class="profile-divider" />
+
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Your data</p>
+            <h2>Export everything</h2>
+          </div>
+        </div>
+        <p class="admin-user-meta">Download all of your accounts, transactions, budgets and settings as a JSON file.</p>
+        <p><a id="exportLink" class="graph-link" href="/api/export" download>Download my data</a></p>
+
+        <hr class="profile-divider" />
+
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Danger zone</p>
+            <h2>Delete my account</h2>
+          </div>
+        </div>
+        <form id="deleteForm" class="admin-form">
+          <p class="admin-user-meta">This permanently deletes your account, accounts, transactions and budgets. It cannot be undone.</p>
+          <label>
+            Type DELETE to confirm
+            <input id="deleteConfirmInput" type="text" autocomplete="off" />
+          </label>
+          <button id="deleteAccountBtn" type="submit" class="admin-delete-btn" disabled>Delete my account</button>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <script src="profile.js?v=1.6.0"></script>
+</body>
+</html>

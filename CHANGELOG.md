@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-12 (v1.6.0)
+
+### Added
+- Added a **Profile** page (`profile.html`): edit your name, change your email with a code-verified flow, choose email alerts, export your data, and delete your own account.
+- Added optional **email alerts** that each user turns on or off (all off by default): a negative balance warning (looks 60 days ahead, sent once per episode) and upcoming bill reminders (a daily digest sent a chosen number of days before bills are due, default 2). Includes a **Send me a test email** button. Requires SMTP to be enabled and a verified email.
+- Added **Monthly Budgets** on the Categories page: set a monthly limit per category (or merchant) with progress bars that turn amber at 80% and red when over.
+- Added **Income / Expenses / Net totals** to each of the previous, current, and following month panels.
+- Added **Export everything**: `GET /api/export` downloads all of a user's accounts, transactions, budgets, and settings as JSON.
+- Added **database backups** for administrators: automatic daily backups (`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`), a **Back up now** button, and downloads in the Admin Console. Backups use `VACUUM INTO`, so they are consistent while the app runs.
+- Added `DELETE /api/accounts/:id` and `DELETE /api/profile`.
+- Added `user_preferences`, `alert_log`, `budgets`, and `sessions` tables and `accounts.position` / `accounts.revision` columns, all with automatic migration.
+
+### Changed
+- **Safer saving:** saving no longer deletes and re-inserts everything. Accounts are saved by name, color, and order; only accounts whose transactions changed are sent, and all changes are applied in one database transaction. Each account carries a revision, so a save made from an out-of-date window or device is rejected and the latest data is reloaded instead of overwriting newer changes.
+- A failed load can no longer be mistaken for "no accounts" and replace your data with an empty account.
+- Failed saves are retried automatically, and the browser warns before you leave with unsaved changes.
+- **Sessions are now stored in SQLite**, so users stay signed in across server restarts. When `SESSION_SECRET` is not set, a secret is generated once and stored next to the database.
+- The server only serves the browser files (HTML, JS, CSS, images). Server code, configuration, and data files are no longer reachable over HTTP.
+- Admin password resets sign the user out everywhere else.
+- Category and merchant names are escaped when rendered on the Categories page.
+
+### Fixed
+- Clearing all data now also removes entry histories (they were left behind) and budgets.
+- Creating or saving an account with an id owned by another user is rejected instead of overwriting it.
+
 ## 2026-12-12 (v1.5.0)
 
 ### Added

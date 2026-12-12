@@ -8,20 +8,41 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const nodemailer = require('nodemailer');
+const createAlertService = require('./alerts');
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT || '3000', 10);
 const DB_PATH = process.env.DB_PATH || '/data/finance.db';
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-
-if (!process.env.SESSION_SECRET) {
-  console.warn('SESSION_SECRET not set; generated a random in-memory secret for this process only.');
-}
 
 // Ensure data directory exists
 const dataDir = path.dirname(DB_PATH);
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
+}
+
+// Secrets that must survive restarts are generated once and kept next to the database.
+function loadPersistedSecret(fileName) {
+  const secretPath = path.join(dataDir, fileName);
+  try {
+    const existing = fs.readFileSync(secretPath, 'utf8').trim();
+    if (existing.length >= 32) {
+      return existing;
+    }
+  } catch {
+    // Fall through and create a new secret.
+  }
+
+  const secret = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(secretPath, secret, { mode: 0o600 });
+  return secret;
+}
+
+const SESSION_SECRET = process.env.SESSION_SECRET || loadPersistedSecret('.session.secret');
+
+if (!process.env.SESSION_SECRET) {
+  console.warn('SESSION_SECRET not set; using a generated secret stored next to the database (sessions survive restarts).');
+} else if (process.env.SESSION_SECRET === 'change-this-to-random-secret-in-production') {
+  console.warn('SESSION_SECRET is still the placeholder value. Set it to a long random value.');
 }
 
 // Middleware
@@ -30,7 +51,60 @@ app.use(cors({
   credentials: true
 }));
 app.use(bodyParser.json({ limit: '10mb' }));
+
+// Sessions are stored in SQLite so users stay signed in across server restarts.
+const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 7;
+
+class SqliteSessionStore extends session.Store {
+  get(sid, callback) {
+    dbGet('SELECT sess, expires FROM sessions WHERE sid = ?', [sid])
+      .then((row) => {
+        if (!row || row.expires < Date.now()) {
+          return callback(null, null);
+        }
+
+        try {
+          return callback(null, JSON.parse(row.sess));
+        } catch {
+          return dbRun('DELETE FROM sessions WHERE sid = ?', [sid]).then(() => callback(null, null), callback);
+        }
+      })
+      .catch(callback);
+  }
+
+  set(sid, sess, callback) {
+    const expires = sess.cookie && sess.cookie.expires
+      ? new Date(sess.cookie.expires).getTime()
+      : Date.now() + SESSION_TTL_MS;
+    dbRun(
+      'INSERT INTO sessions (sid, sess, expires) VALUES (?, ?, ?) ON CONFLICT(sid) DO UPDATE SET sess = excluded.sess, expires = excluded.expires',
+      [sid, JSON.stringify(sess), expires]
+    ).then(() => callback && callback(null), (error) => callback && callback(error));
+  }
+
+  touch(sid, sess, callback) {
+    const expires = sess.cookie && sess.cookie.expires
+      ? new Date(sess.cookie.expires).getTime()
+      : Date.now() + SESSION_TTL_MS;
+    dbRun('UPDATE sessions SET expires = ? WHERE sid = ?', [expires, sid])
+      .then(() => callback && callback(null), (error) => callback && callback(error));
+  }
+
+  destroy(sid, callback) {
+    dbRun('DELETE FROM sessions WHERE sid = ?', [sid])
+      .then(() => callback && callback(null), (error) => callback && callback(error));
+  }
+}
+
+function destroyUserSessions(userId, exceptSid = null) {
+  return dbRun(
+    "DELETE FROM sessions WHERE json_extract(sess, '$.userId') = ? AND sid != ?",
+    [userId, exceptSid || '']
+  );
+}
+
 app.use(session({
+  store: new SqliteSessionStore(),
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
@@ -39,7 +113,7 @@ app.use(session({
     secure: process.env.NODE_ENV === 'production',
     httpOnly: true,
     sameSite: 'lax',
-    maxAge: 1000 * 60 * 60 * 24 * 7 // 7 days
+    maxAge: SESSION_TTL_MS
   }
 }));
 
@@ -54,7 +128,37 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.static(path.join(__dirname)));
+// Only serve the browser files; keep server code, configuration, and data files private.
+const PUBLIC_EXTENSIONS = new Set(['.html', '.css', '.js', '.png', '.ico', '.svg', '.webp', '.jpg', '.jpeg', '.webmanifest']);
+const PRIVATE_FILES = new Set(['/server.js', '/alerts.js']);
+
+app.use((req, res, next) => {
+  if ((req.method !== 'GET' && req.method !== 'HEAD') || req.path.startsWith('/api/')) {
+    return next();
+  }
+
+  let requestPath;
+  try {
+    requestPath = decodeURIComponent(req.path);
+  } catch {
+    return res.status(400).end();
+  }
+
+  const lowerPath = requestPath.toLowerCase();
+  const ext = path.extname(lowerPath);
+  const isPrivate = PRIVATE_FILES.has(lowerPath)
+    || lowerPath.startsWith('/node_modules/')
+    || lowerPath.split('/').some((segment) => segment.startsWith('.'))
+    || (ext && !PUBLIC_EXTENSIONS.has(ext));
+
+  if (isPrivate) {
+    return res.status(404).end();
+  }
+
+  next();
+});
+
+app.use(express.static(path.join(__dirname), { dotfiles: 'ignore' }));
 
 app.get('/admin', (req, res) => {
   if (!req.session || !req.session.userId) {
@@ -84,11 +188,18 @@ app.get('/api/health', (req, res) => {
 });
 
 // Initialize SQLite database
+let resolveDbReady;
+const dbReady = new Promise((resolve) => {
+  resolveDbReady = resolve;
+});
+
 const db = new sqlite3.Database(DB_PATH, (err) => {
   if (err) {
     console.error('Error opening database:', err);
   } else {
     console.log('Connected to SQLite database');
+    // Writers on other connections (see withTransaction) hold the lock briefly; wait instead of failing.
+    db.configure('busyTimeout', 10000);
     initializeDatabase();
   }
 });
@@ -177,6 +288,45 @@ function initializeDatabase() {
     `);
 
     db.run(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        sid TEXT PRIMARY KEY,
+        sess TEXT NOT NULL,
+        expires INTEGER NOT NULL
+      )
+    `);
+
+    db.run(`
+      CREATE TABLE IF NOT EXISTS user_preferences (
+        user_id TEXT PRIMARY KEY,
+        alerts_negative_balance INTEGER NOT NULL DEFAULT 0,
+        alerts_bill_reminders INTEGER NOT NULL DEFAULT 0,
+        reminder_days INTEGER NOT NULL DEFAULT 2
+      )
+    `);
+
+    db.run(`
+      CREATE TABLE IF NOT EXISTS alert_log (
+        user_id TEXT NOT NULL,
+        alert_key TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, alert_key)
+      )
+    `);
+
+    db.run(`
+      CREATE TABLE IF NOT EXISTS budgets (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        group_by TEXT NOT NULL,
+        category TEXT NOT NULL,
+        monthly_limit REAL NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE (user_id, account_id, group_by, category)
+      )
+    `);
+
+    db.run(`
       CREATE TABLE IF NOT EXISTS login_codes (
         id TEXT PRIMARY KEY,
         email TEXT NOT NULL,
@@ -214,9 +364,68 @@ function initializeDatabase() {
 
     // Run compatibility migrations for older single-user database files.
     db.run('SELECT 1', () => {
-      migrateLegacySchema().catch((err) => {
-        console.error('Error running schema migration:', err);
-      });
+      migrateLegacySchema()
+        .catch((err) => {
+          console.error('Error running schema migration:', err);
+        })
+        .finally(() => resolveDbReady());
+    });
+  });
+}
+
+// Runs `work` inside one atomic transaction on its own connection, so statements from other
+// requests can never become part of it (or be rolled back with it).
+class HttpError extends Error {
+  constructor(status, message, details = {}) {
+    super(message);
+    this.status = status;
+    this.details = details;
+  }
+}
+
+function withTransaction(work) {
+  return new Promise((resolve, reject) => {
+    const txDb = new sqlite3.Database(DB_PATH, (openError) => {
+      if (openError) {
+        reject(openError);
+        return;
+      }
+
+      txDb.configure('busyTimeout', 10000);
+
+      const tx = {
+        run: (sql, params = []) => new Promise((res, rej) => {
+          txDb.run(sql, params, function onRun(err) {
+            if (err) rej(err);
+            else res(this);
+          });
+        }),
+        get: (sql, params = []) => new Promise((res, rej) => {
+          txDb.get(sql, params, (err, row) => (err ? rej(err) : res(row)));
+        }),
+        all: (sql, params = []) => new Promise((res, rej) => {
+          txDb.all(sql, params, (err, rows) => (err ? rej(err) : res(rows || [])));
+        })
+      };
+
+      (async () => {
+        let result;
+        try {
+          await tx.run('BEGIN IMMEDIATE');
+          result = await work(tx);
+          await tx.run('COMMIT');
+        } catch (error) {
+          try {
+            await tx.run('ROLLBACK');
+          } catch {
+            // Nothing to roll back.
+          }
+          throw error;
+        }
+        return result;
+      })()
+        .then(resolve, reject)
+        .finally(() => txDb.close());
     });
   });
 }
@@ -271,6 +480,17 @@ async function migrateLegacySchema() {
   if (!accountColumnNames.has('color')) {
     await dbRun('ALTER TABLE accounts ADD COLUMN color TEXT');
     console.log('Migration: added accounts.color');
+  }
+
+  if (!accountColumnNames.has('position')) {
+    await dbRun('ALTER TABLE accounts ADD COLUMN position INTEGER');
+    await dbRun('UPDATE accounts SET position = rowid WHERE position IS NULL');
+    console.log('Migration: added accounts.position');
+  }
+
+  if (!accountColumnNames.has('revision')) {
+    await dbRun('ALTER TABLE accounts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
+    console.log('Migration: added accounts.revision');
   }
 
   const transactionsColumns = await dbAll('PRAGMA table_info(transactions)');
@@ -1362,6 +1582,7 @@ app.patch('/api/admin/users/:userId', requireAdmin, async (req, res) => {
 
       const passwordHash = await bcrypt.hash(password, 10);
       await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, userId]);
+      await destroyUserSessions(userId, req.sessionID);
     }
 
     if (Object.prototype.hasOwnProperty.call(req.body || {}, 'firstName')
@@ -1418,11 +1639,12 @@ app.delete('/api/admin/users/:userId', requireAdmin, async (req, res) => {
       }
     }
 
-    await dbRun('DELETE FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
-    await dbRun('DELETE FROM entry_histories WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
-    await dbRun('DELETE FROM active_account WHERE user_id = ?', [userId]);
-    await dbRun('DELETE FROM accounts WHERE user_id = ?', [userId]);
-    await dbRun('DELETE FROM users WHERE id = ?', [userId]);
+    await withTransaction(async (tx) => {
+      await deleteUserData(tx, userId);
+      await tx.run('DELETE FROM user_preferences WHERE user_id = ?', [userId]);
+      await tx.run('DELETE FROM users WHERE id = ?', [userId]);
+    });
+    await destroyUserSessions(userId);
 
     res.json({ success: true });
   } catch (error) {
@@ -1437,7 +1659,7 @@ app.delete('/api/admin/users/:userId', requireAdmin, async (req, res) => {
 app.get('/api/accounts', requireAuth, async (req, res) => {
   try {
     const userId = req.session.userId;
-    const accounts = await dbAll('SELECT * FROM accounts WHERE user_id = ? ORDER BY rowid ASC', [userId]);
+    const accounts = await dbAll('SELECT * FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC', [userId]);
     
     // Fetch transactions for each account
     const accountsWithTransactions = await Promise.all(
@@ -1482,6 +1704,7 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
           id: account.id,
           name: account.name,
           color: account.color || null,
+          revision: account.revision || 0,
           transactions: expandedTransactions
         };
       })
@@ -1494,107 +1717,184 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
   }
 });
 
-// Create account or replace all accounts
+const TXN_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function optionalText(value, maxLength) {
+  return typeof value === 'string' && value !== '' ? value.slice(0, maxLength) : null;
+}
+
+function normalizeTransactionPayload(txn) {
+  if (!txn || typeof txn !== 'object') {
+    throw new HttpError(400, 'Invalid transaction');
+  }
+
+  const amount = Number(txn.amount);
+  const description = typeof txn.description === 'string' ? txn.description.trim() : '';
+  if (typeof txn.id !== 'string' || !txn.id || txn.id.length > 200
+    || !TXN_DATE_PATTERN.test(String(txn.date)) || !description || !Number.isFinite(amount)) {
+    throw new HttpError(400, 'Each transaction needs an id, a date, a description, and an amount');
+  }
+
+  const excludedDates = Array.isArray(txn.excludedDates)
+    ? txn.excludedDates.filter((value) => typeof value === 'string' && TXN_DATE_PATTERN.test(value))
+    : [];
+
+  return {
+    id: txn.id,
+    date: txn.date,
+    payee: optionalText(txn.payee, 200),
+    description: description.slice(0, 200),
+    notes: optionalText(txn.notes, 1000),
+    amount,
+    color: optionalText(txn.color, 20),
+    recurrence: optionalText(txn.recurrence, 20) || 'one-time',
+    excludedDates: JSON.stringify(excludedDates),
+    recurrenceEndDate: typeof txn.recurrenceEndDate === 'string' && TXN_DATE_PATTERN.test(txn.recurrenceEndDate)
+      ? txn.recurrenceEndDate
+      : null,
+    moveWeekendToFriday: txn.moveWeekendToFriday === true ? 1 : 0,
+    linkedTransactionId: optionalText(txn.linkedTransactionId, 200),
+    linkedAccountId: optionalText(txn.linkedAccountId, 200)
+  };
+}
+
+function sendRouteError(res, error, fallbackMessage) {
+  if (error instanceof HttpError) {
+    return res.status(error.status).json({ error: error.message, ...error.details });
+  }
+
+  console.error(fallbackMessage, error);
+  return res.status(500).json({ error: fallbackMessage });
+}
+
+// Save accounts. This never deletes anything: it creates/updates accounts (name, color, order) and,
+// only for accounts that include a `transactions` array, replaces that account's transactions.
+// Everything is applied in one transaction. When `baseRevision` is sent for an account and the
+// stored revision differs, another window or device changed it, so the save is rejected (409).
 app.post('/api/accounts', requireAuth, async (req, res) => {
   try {
     const userId = req.session.userId;
-    const payload = req.body;
-    const accountsPayload = Array.isArray(payload) ? payload : [payload];
-
-    if (!accountsPayload.length) {
-      return res.json({ success: true });
-    }
-
-    // Delete only this user's data
-    await dbRun('DELETE FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
-    await dbRun('DELETE FROM accounts WHERE user_id = ?', [userId]);
+    const accountsPayload = Array.isArray(req.body) ? req.body : [req.body];
+    const seenIds = new Set();
 
     for (const account of accountsPayload) {
-      if (!account || !account.id || !account.name) {
-        continue;
+      if (!account || typeof account.id !== 'string' || !account.id || account.id.length > 200
+        || typeof account.name !== 'string' || !account.name.trim() || seenIds.has(account.id)) {
+        throw new HttpError(400, 'Each account needs a unique id and a name');
       }
 
-      await dbRun(
-        'INSERT OR REPLACE INTO accounts (id, user_id, name, color) VALUES (?, ?, ?, ?)',
-        [account.id, userId, account.name, account.color || null]
-      );
-
-      for (const txn of account.transactions || []) {
-        await dbRun(
-          `INSERT OR REPLACE INTO transactions 
-           (id, account_id, date, payee, description, notes, amount, color, recurrence, excluded_dates, recurrence_end_date, move_weekend_to_friday, linked_transaction_id, linked_account_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            txn.id,
-            account.id,
-            txn.date,
-            txn.payee,
-            txn.description,
-            txn.notes,
-            txn.amount,
-            txn.color || null,
-            txn.recurrence,
-            JSON.stringify(Array.isArray(txn.excludedDates) ? txn.excludedDates : []),
-            txn.recurrenceEndDate || null,
-            txn.moveWeekendToFriday ? 1 : 0,
-            txn.linkedTransactionId,
-            txn.linkedAccountId
-          ]
-        );
+      if (account.transactions !== undefined && !Array.isArray(account.transactions)) {
+        throw new HttpError(400, 'Account transactions must be a list');
       }
+
+      seenIds.add(account.id);
     }
-    
-    res.json({ success: true });
+
+    const normalized = accountsPayload.map((account) => ({
+      id: account.id,
+      name: account.name.trim().slice(0, 100),
+      color: optionalText(account.color, 20),
+      baseRevision: Number.isInteger(account.baseRevision) ? account.baseRevision : null,
+      transactions: Array.isArray(account.transactions) ? account.transactions.map(normalizeTransactionPayload) : null
+    }));
+
+    const revisions = await withTransaction(async (tx) => {
+      const result = {};
+
+      for (const [position, account] of normalized.entries()) {
+        const existing = await tx.get('SELECT user_id, revision FROM accounts WHERE id = ?', [account.id]);
+        if (existing && existing.user_id !== userId) {
+          throw new HttpError(403, 'Account not found or access denied');
+        }
+
+        if (existing) {
+          await tx.run('UPDATE accounts SET name = ?, color = ?, position = ? WHERE id = ?',
+            [account.name, account.color, position, account.id]);
+        } else {
+          await tx.run('INSERT INTO accounts (id, user_id, name, color, position, revision) VALUES (?, ?, ?, ?, ?, 0)',
+            [account.id, userId, account.name, account.color, position]);
+        }
+
+        let revision = existing ? existing.revision : 0;
+
+        if (account.transactions) {
+          if (existing && account.baseRevision !== null && account.baseRevision !== existing.revision) {
+            throw new HttpError(409, 'Your data was changed in another window or device.', {
+              conflictAccountIds: [account.id]
+            });
+          }
+
+          await tx.run('DELETE FROM transactions WHERE account_id = ?', [account.id]);
+
+          for (const txn of account.transactions) {
+            // A transaction can move between this user's own accounts, never into someone else's.
+            await tx.run(
+              'DELETE FROM transactions WHERE id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)',
+              [txn.id, userId]
+            );
+
+            try {
+              await tx.run(
+                `INSERT INTO transactions
+                 (id, account_id, date, payee, description, notes, amount, color, recurrence, excluded_dates, recurrence_end_date, move_weekend_to_friday, linked_transaction_id, linked_account_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                  txn.id, account.id, txn.date, txn.payee, txn.description, txn.notes, txn.amount, txn.color,
+                  txn.recurrence, txn.excludedDates, txn.recurrenceEndDate, txn.moveWeekendToFriday,
+                  txn.linkedTransactionId, txn.linkedAccountId
+                ]
+              );
+            } catch (insertError) {
+              if (insertError && insertError.code === 'SQLITE_CONSTRAINT') {
+                throw new HttpError(400, 'A transaction id is already in use');
+              }
+              throw insertError;
+            }
+          }
+
+          revision += 1;
+          await tx.run('UPDATE accounts SET revision = ? WHERE id = ?', [revision, account.id]);
+        }
+
+        result[account.id] = revision;
+      }
+
+      return result;
+    });
+
+    res.json({ success: true, revisions });
   } catch (error) {
-    console.error('Error creating account:', error);
-    res.status(500).json({ error: 'Failed to create account' });
+    sendRouteError(res, error, 'Failed to save accounts');
   }
 });
 
-// Save transactions
-app.post('/api/transactions', requireAuth, async (req, res) => {
+// Delete one account (and its transactions, history and budgets). The last account cannot be deleted.
+app.delete('/api/accounts/:accountId', requireAuth, async (req, res) => {
   try {
     const userId = req.session.userId;
-    const { accountId, transactions } = req.body;
-    
-    // Verify account belongs to user
-    const account = await dbGet('SELECT id FROM accounts WHERE id = ? AND user_id = ?', [accountId, userId]);
-    if (!account) {
-      return res.status(403).json({ error: 'Account not found or access denied' });
-    }
-    
-    // Clear existing transactions for this account
-    await dbRun('DELETE FROM transactions WHERE account_id = ?', [accountId]);
-    
-    // Insert new transactions
-    for (const txn of transactions) {
-      await dbRun(
-        `INSERT INTO transactions 
-         (id, account_id, date, payee, description, notes, amount, color, recurrence, excluded_dates, recurrence_end_date, move_weekend_to_friday, linked_transaction_id, linked_account_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          txn.id,
-          accountId,
-          txn.date,
-          txn.payee,
-          txn.description,
-          txn.notes,
-          txn.amount,
-          txn.color || null,
-          txn.recurrence,
-          JSON.stringify(Array.isArray(txn.excludedDates) ? txn.excludedDates : []),
-          txn.recurrenceEndDate || null,
-          txn.moveWeekendToFriday ? 1 : 0,
-          txn.linkedTransactionId,
-          txn.linkedAccountId
-        ]
-      );
-    }
-    
+    const { accountId } = req.params;
+
+    await withTransaction(async (tx) => {
+      const account = await tx.get('SELECT id FROM accounts WHERE id = ? AND user_id = ?', [accountId, userId]);
+      if (!account) {
+        throw new HttpError(404, 'Account not found');
+      }
+
+      const count = await tx.get('SELECT COUNT(*) AS count FROM accounts WHERE user_id = ?', [userId]);
+      if (count.count <= 1) {
+        throw new HttpError(400, 'You must keep at least one account');
+      }
+
+      await tx.run('DELETE FROM transactions WHERE account_id = ?', [accountId]);
+      await tx.run('DELETE FROM entry_histories WHERE account_id = ?', [accountId]);
+      await tx.run('DELETE FROM budgets WHERE account_id = ?', [accountId]);
+      await tx.run('DELETE FROM active_account WHERE user_id = ? AND account_id = ?', [userId, accountId]);
+      await tx.run('DELETE FROM accounts WHERE id = ?', [accountId]);
+    });
+
     res.json({ success: true });
   } catch (error) {
-    console.error('Error saving transactions:', error);
-    res.status(500).json({ error: 'Failed to save transactions' });
+    sendRouteError(res, error, 'Failed to delete account');
   }
 });
 
@@ -1615,6 +1915,13 @@ app.post('/api/active-account', requireAuth, async (req, res) => {
   try {
     const userId = req.session.userId;
     const { activeAccountId } = req.body;
+
+    if (activeAccountId) {
+      const ownedAccount = await dbGet('SELECT id FROM accounts WHERE id = ? AND user_id = ?', [activeAccountId, userId]);
+      if (!ownedAccount) {
+        return res.status(403).json({ error: 'Account not found or access denied' });
+      }
+    }
     
     await dbRun(
       'INSERT OR REPLACE INTO active_account (user_id, account_id) VALUES (?, ?)',
@@ -1698,27 +2005,427 @@ app.post('/api/entry-histories/:accountId', requireAuth, async (req, res) => {
   }
 });
 
+// Removes everything a user owns except the user row itself.
+async function deleteUserData(tx, userId) {
+  await tx.run('DELETE FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
+  await tx.run('DELETE FROM entry_histories WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
+  await tx.run('DELETE FROM budgets WHERE user_id = ?', [userId]);
+  await tx.run('DELETE FROM alert_log WHERE user_id = ?', [userId]);
+  await tx.run('DELETE FROM active_account WHERE user_id = ?', [userId]);
+  await tx.run('DELETE FROM accounts WHERE user_id = ?', [userId]);
+}
+
 // Clear all database data
 app.delete('/api/clear-all', requireAuth, async (req, res) => {
   try {
-    const userId = req.session.userId;
-    await dbRun('DELETE FROM transactions WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
-    await dbRun('DELETE FROM accounts WHERE user_id = ?', [userId]);
-    await dbRun('DELETE FROM active_account WHERE user_id = ?', [userId]);
-    await dbRun('DELETE FROM entry_histories WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
-    
+    await withTransaction((tx) => deleteUserData(tx, req.session.userId));
     console.log('Database cleared successfully');
     res.json({ success: true, message: 'All data cleared' });
   } catch (error) {
-    console.error('Error clearing database:', error);
-    res.status(500).json({ error: 'Failed to clear database' });
+    sendRouteError(res, error, 'Failed to clear database');
   }
 });
 
-// Start server
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Server running on http://0.0.0.0:${PORT}`);
-  console.log(`Access from other computers: http://<your-computer-ip>:${PORT}`);
+// Profile, preferences, and data export
+
+function mapPreferences(row) {
+  return {
+    alertsNegativeBalance: Boolean(row && row.alerts_negative_balance),
+    alertsBillReminders: Boolean(row && row.alerts_bill_reminders),
+    reminderDays: row ? row.reminder_days : 2
+  };
+}
+
+app.get('/api/profile', requireAuth, async (req, res) => {
+  try {
+    const user = await dbGet(
+      'SELECT username, first_name, last_name, email, is_admin FROM users WHERE id = ?',
+      [req.session.userId]
+    );
+    if (!user) {
+      return res.status(404).json({ error: 'Account not found' });
+    }
+
+    const preferences = await dbGet('SELECT * FROM user_preferences WHERE user_id = ?', [req.session.userId]);
+    const emailAvailable = isEmailLoginAvailable(await getSmtpConfig());
+
+    res.json({
+      username: user.username,
+      firstName: user.first_name || '',
+      lastName: user.last_name || '',
+      email: user.email || '',
+      isAdmin: Boolean(user.is_admin),
+      emailAvailable,
+      preferences: mapPreferences(preferences)
+    });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to load your profile');
+  }
+});
+
+app.put('/api/profile/preferences', requireAuth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const negative = body.alertsNegativeBalance === true ? 1 : 0;
+    const bills = body.alertsBillReminders === true ? 1 : 0;
+    const reminderDays = Number.parseInt(body.reminderDays, 10);
+
+    if (!Number.isInteger(reminderDays) || reminderDays < 0 || reminderDays > 14) {
+      throw new HttpError(400, 'Reminder days must be between 0 and 14');
+    }
+
+    if (negative || bills) {
+      const user = await dbGet('SELECT email FROM users WHERE id = ?', [req.session.userId]);
+      if (!user || !user.email) {
+        throw new HttpError(400, 'Add and verify your email address before turning on email alerts');
+      }
+
+      if (!isEmailLoginAvailable(await getSmtpConfig())) {
+        throw new HttpError(400, 'Email is not set up on this server yet. Ask an administrator to enable it.');
+      }
+    }
+
+    await dbRun(
+      `INSERT INTO user_preferences (user_id, alerts_negative_balance, alerts_bill_reminders, reminder_days)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         alerts_negative_balance = excluded.alerts_negative_balance,
+         alerts_bill_reminders = excluded.alerts_bill_reminders,
+         reminder_days = excluded.reminder_days`,
+      [req.session.userId, negative, bills, reminderDays]
+    );
+
+    // Turning alerts off and on again should start fresh.
+    if (!negative) {
+      await dbRun("DELETE FROM alert_log WHERE user_id = ? AND alert_key LIKE 'neg:%'", [req.session.userId]);
+    }
+    if (!bills) {
+      await dbRun("DELETE FROM alert_log WHERE user_id = ? AND alert_key LIKE 'bills:%'", [req.session.userId]);
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to save your preferences');
+  }
+});
+
+app.post('/api/profile/alerts/test', requireAuth, async (req, res) => {
+  try {
+    if (!allowRequest('alert-test', req.session.userId, 5)) {
+      throw new HttpError(429, 'Too many test emails. Please try again later.');
+    }
+
+    const user = await dbGet('SELECT id, email FROM users WHERE id = ?', [req.session.userId]);
+    if (!user || !user.email) {
+      throw new HttpError(400, 'Add and verify your email address first');
+    }
+
+    const preferences = await dbGet('SELECT reminder_days FROM user_preferences WHERE user_id = ?', [req.session.userId]);
+    const result = await alertService.sendTestAlert(user, preferences ? preferences.reminder_days : 2);
+    if (!result.sent) {
+      throw new HttpError(400, result.reason);
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    if (!(error instanceof HttpError)) {
+      console.error('Test alert error:', error.message);
+      return res.status(502).json({ error: 'Could not send the test email. Please try again later.' });
+    }
+    sendRouteError(res, error, 'Could not send the test email');
+  }
+});
+
+// Everything the user owns, as a JSON download.
+app.get('/api/export', requireAuth, async (req, res) => {
+  try {
+    const userId = req.session.userId;
+    const user = await dbGet('SELECT username, first_name, last_name, email FROM users WHERE id = ?', [userId]);
+    const accounts = await dbAll(
+      'SELECT id, name, color FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC',
+      [userId]
+    );
+
+    const exportedAccounts = [];
+    for (const account of accounts) {
+      const rows = await dbAll('SELECT * FROM transactions WHERE account_id = ? ORDER BY date ASC', [account.id]);
+      const histories = await dbAll('SELECT key, entries FROM entry_histories WHERE account_id = ?', [account.id]);
+      const history = {};
+      for (const row of histories) {
+        try {
+          history[row.key.split('-')[0]] = JSON.parse(row.entries);
+        } catch {
+          // Skip unreadable history entries.
+        }
+      }
+
+      exportedAccounts.push({
+        id: account.id,
+        name: account.name,
+        color: account.color || null,
+        transactions: rows.map((row) => ({
+          id: row.id,
+          date: row.date,
+          payee: row.payee,
+          description: row.description,
+          notes: row.notes,
+          amount: row.amount,
+          color: row.color,
+          recurrence: row.recurrence,
+          excludedDates: (() => {
+            try {
+              const parsed = JSON.parse(row.excluded_dates || '[]');
+              return Array.isArray(parsed) ? parsed : [];
+            } catch {
+              return [];
+            }
+          })(),
+          recurrenceEndDate: row.recurrence_end_date,
+          moveWeekendToFriday: row.move_weekend_to_friday === 1,
+          linkedTransactionId: row.linked_transaction_id,
+          linkedAccountId: row.linked_account_id
+        })),
+        entryHistory: history
+      });
+    }
+
+    const budgets = await dbAll(
+      'SELECT account_id, group_by, category, monthly_limit FROM budgets WHERE user_id = ?',
+      [userId]
+    );
+    const preferences = await dbGet('SELECT * FROM user_preferences WHERE user_id = ?', [userId]);
+
+    const fileDate = new Date().toISOString().slice(0, 10);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="fi-cal-export-${fileDate}.json"`);
+    res.send(JSON.stringify({
+      app: 'fi-cal',
+      exportedAt: new Date().toISOString(),
+      user: {
+        username: user.username,
+        firstName: user.first_name || '',
+        lastName: user.last_name || '',
+        email: user.email || ''
+      },
+      preferences: mapPreferences(preferences),
+      accounts: exportedAccounts,
+      budgets: budgets.map((budget) => ({
+        accountId: budget.account_id,
+        groupBy: budget.group_by,
+        category: budget.category,
+        monthlyLimit: budget.monthly_limit
+      }))
+    }, null, 2));
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to export your data');
+  }
+});
+
+// Delete the signed-in user's own account and everything in it.
+app.delete('/api/profile', requireAuth, async (req, res) => {
+  try {
+    const userId = req.session.userId;
+    if (req.body?.confirm !== 'DELETE') {
+      throw new HttpError(400, 'Type DELETE to confirm');
+    }
+
+    const user = await dbGet('SELECT is_admin FROM users WHERE id = ?', [userId]);
+    if (!user) {
+      throw new HttpError(404, 'Account not found');
+    }
+
+    if (user.is_admin) {
+      const adminCount = await dbGet('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1');
+      if (adminCount && adminCount.count <= 1) {
+        throw new HttpError(400, 'You are the only administrator. Make another user an admin first.');
+      }
+    }
+
+    await withTransaction(async (tx) => {
+      await deleteUserData(tx, userId);
+      await tx.run('DELETE FROM user_preferences WHERE user_id = ?', [userId]);
+      await tx.run('DELETE FROM login_codes WHERE user_id = ?', [userId]);
+      await tx.run('DELETE FROM users WHERE id = ?', [userId]);
+    });
+    await destroyUserSessions(userId);
+
+    req.session.destroy(() => res.json({ success: true }));
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to delete your account');
+  }
+});
+
+// Budgets: a monthly spending limit for a category (or merchant) of one account.
+const BUDGET_GROUPS = new Set(['description', 'merchant']);
+
+async function requireOwnedAccount(userId, accountId) {
+  const account = typeof accountId === 'string'
+    ? await dbGet('SELECT id FROM accounts WHERE id = ? AND user_id = ?', [accountId, userId])
+    : null;
+  if (!account) {
+    throw new HttpError(403, 'Account not found or access denied');
+  }
+}
+
+app.get('/api/budgets', requireAuth, async (req, res) => {
+  try {
+    await requireOwnedAccount(req.session.userId, req.query.accountId);
+    const rows = await dbAll(
+      'SELECT id, group_by, category, monthly_limit FROM budgets WHERE user_id = ? AND account_id = ? ORDER BY category COLLATE NOCASE',
+      [req.session.userId, req.query.accountId]
+    );
+    res.json(rows.map((row) => ({
+      id: row.id,
+      groupBy: row.group_by,
+      category: row.category,
+      monthlyLimit: row.monthly_limit
+    })));
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to load budgets');
+  }
+});
+
+app.put('/api/budgets', requireAuth, async (req, res) => {
+  try {
+    const userId = req.session.userId;
+    const { accountId } = req.body || {};
+    const groupBy = String(req.body?.groupBy || '');
+    const category = String(req.body?.category || '').trim().slice(0, 100);
+    const monthlyLimit = Number(req.body?.monthlyLimit);
+
+    await requireOwnedAccount(userId, accountId);
+
+    if (!BUDGET_GROUPS.has(groupBy) || !category) {
+      throw new HttpError(400, 'Choose a category for the budget');
+    }
+
+    if (!Number.isFinite(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 1e9) {
+      throw new HttpError(400, 'The monthly limit must be greater than zero');
+    }
+
+    const limit = Math.round(monthlyLimit * 100) / 100;
+    await dbRun(
+      `INSERT INTO budgets (id, user_id, account_id, group_by, category, monthly_limit)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, account_id, group_by, category) DO UPDATE SET monthly_limit = excluded.monthly_limit`,
+      [generateUuid(), userId, accountId, groupBy, category, limit]
+    );
+
+    res.json({ success: true });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to save the budget');
+  }
+});
+
+app.delete('/api/budgets/:budgetId', requireAuth, async (req, res) => {
+  try {
+    const result = await dbRun('DELETE FROM budgets WHERE id = ? AND user_id = ?', [req.params.budgetId, req.session.userId]);
+    if (!result.changes) {
+      throw new HttpError(404, 'Budget not found');
+    }
+    res.json({ success: true });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to delete the budget');
+  }
+});
+
+// Database backups (administrators)
+const BACKUP_DIR = path.join(dataDir, 'backups');
+const BACKUP_NAME_PATTERN = /^finance-\d{8}-\d{6}\.db$/;
+const BACKUP_KEEP = Math.max(1, Number.parseInt(process.env.BACKUP_KEEP || '7', 10) || 7);
+const BACKUP_INTERVAL_HOURS = Number.parseFloat(process.env.BACKUP_INTERVAL_HOURS || '24');
+
+function listBackups() {
+  if (!fs.existsSync(BACKUP_DIR)) {
+    return [];
+  }
+
+  return fs.readdirSync(BACKUP_DIR)
+    .filter((name) => BACKUP_NAME_PATTERN.test(name))
+    .map((name) => {
+      const stats = fs.statSync(path.join(BACKUP_DIR, name));
+      return { name, size: stats.size, createdAt: stats.mtime.toISOString() };
+    })
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+async function createBackup() {
+  fs.mkdirSync(BACKUP_DIR, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const name = `finance-${stamp}.db`;
+  const target = path.join(BACKUP_DIR, name);
+
+  // VACUUM INTO writes a consistent copy even while the app is running.
+  await dbRun('VACUUM INTO ?', [target]);
+
+  for (const old of listBackups().slice(BACKUP_KEEP)) {
+    try {
+      fs.unlinkSync(path.join(BACKUP_DIR, old.name));
+    } catch (error) {
+      console.error('Could not remove old backup:', error.message);
+    }
+  }
+
+  return name;
+}
+
+app.get('/api/admin/backups', requireAdmin, (req, res) => {
+  res.json({ backups: listBackups(), keep: BACKUP_KEEP, intervalHours: BACKUP_INTERVAL_HOURS });
+});
+
+app.post('/api/admin/backups', requireAdmin, async (req, res) => {
+  try {
+    const name = await createBackup();
+    res.status(201).json({ success: true, name });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to create a backup');
+  }
+});
+
+app.get('/api/admin/backups/:name', requireAdmin, (req, res) => {
+  if (!BACKUP_NAME_PATTERN.test(req.params.name)) {
+    return res.status(404).json({ error: 'Backup not found' });
+  }
+
+  const file = path.join(BACKUP_DIR, req.params.name);
+  if (!fs.existsSync(file)) {
+    return res.status(404).json({ error: 'Backup not found' });
+  }
+
+  res.download(file, req.params.name);
+});
+
+function startBackupSchedule() {
+  if (!(BACKUP_INTERVAL_HOURS > 0)) {
+    return;
+  }
+
+  const intervalMs = BACKUP_INTERVAL_HOURS * 60 * 60 * 1000;
+  const runIfDue = async () => {
+    try {
+      const latest = listBackups()[0];
+      if (!latest || Date.now() - new Date(latest.createdAt).getTime() >= intervalMs) {
+        console.log(`Automatic backup created: ${await createBackup()}`);
+      }
+    } catch (error) {
+      console.error('Automatic backup failed:', error);
+    }
+  };
+
+  setTimeout(runIfDue, 2 * 60 * 1000).unref();
+  setInterval(runIfDue, Math.min(intervalMs, 60 * 60 * 1000)).unref();
+}
+
+const alertService = createAlertService({ dbAll, dbGet, dbRun, getSmtpConfig, isEmailLoginAvailable, sendEmail });
+
+// Start serving only after the schema is ready.
+dbReady.then(() => {
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on http://0.0.0.0:${PORT}`);
+    console.log(`Access from other computers: http://<your-computer-ip>:${PORT}`);
+  });
+  alertService.start();
+  startBackupSchedule();
 });
 
 // Graceful shutdown
