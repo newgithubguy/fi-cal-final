@@ -118,8 +118,10 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 ### Email Sign-in (Code / Magic Link)
 - Open the **Admin Console** (`/admin`) and fill in **SMTP provider** (host, port, username, password, From address). Tick **Enable email sign-in**, save, then use **Send test email** to confirm it works.
 - Set **Public site URL** (for example `https://fical.example.com`) to include a one-click magic link in the email; leave it blank to email the 6-digit code only. The link is built only from this setting, never from the request's Host header.
-- The login page then shows **Sign in with email**. Codes expire after 10 minutes, work once, and are locked after 5 wrong attempts; requests are rate limited. The first email sign-in for an unknown address creates an account.
-- To link an existing user to an email address, use **Set email** in the admin user table (or the Email field when creating a user).
+- The login page then shows **Sign in with email**. Codes expire after 10 minutes, work once, and are locked after 5 wrong attempts; requests are rate limited.
+- **Registration:** the very first account on a new install is created with first name, last name, email, username and password and becomes the administrator. After that, **Register** asks new users for first name, last name and email only (no password): a code is emailed and the account is created once it is entered. Email sign-in with an address that has no account also asks for a name before creating one. Registration needs email sign-in to be enabled.
+- **Existing users** without a name (or, once email sign-in is on, a verified email) are asked to complete their profile when they next log in; they can choose "Remind me later" for the session. The email is verified with a code before it is saved.
+- To link an existing user to an email address, use **Set email** in the admin user table; **Set name** edits a user's name. The Add user form requires first name, last name and email.
 - Email sign-in never grants admin access; admins sign in with the password-based admin login.
 - The SMTP password is stored encrypted in the database. The encryption key is generated in `.settings.key` next to the database file (keep it on the same volume), or set `SETTINGS_ENCRYPTION_KEY` yourself.
 - Optional environment variable defaults (used when nothing is saved in the admin console): `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `BASE_URL`.

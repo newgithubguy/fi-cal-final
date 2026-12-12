@@ -420,6 +420,36 @@
     </section>
   </div>
 
+  <div id="profileModal" class="modal-backdrop" hidden aria-hidden="true">
+    <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="profileModalTitle">
+      <h3 id="profileModalTitle">Complete your profile</h3>
+      <p class="modal-text">Please add your name and email address to your account.</p>
+      <form id="profileForm" class="transaction-form">
+        <label>
+          First name
+          <input id="profileFirstNameInput" type="text" maxlength="50" required autocomplete="given-name" />
+        </label>
+        <label>
+          Last name
+          <input id="profileLastNameInput" type="text" maxlength="50" required autocomplete="family-name" />
+        </label>
+        <label id="profileEmailLabel">
+          Email address
+          <input id="profileEmailInput" type="email" maxlength="254" autocomplete="email" />
+        </label>
+        <label id="profileCodeLabel" class="hidden">
+          Verification code
+          <input id="profileCodeInput" type="text" inputmode="numeric" maxlength="7" autocomplete="one-time-code" />
+        </label>
+        <p id="profileMessage" class="modal-text" aria-live="polite"></p>
+        <div class="modal-actions">
+          <button id="profileLaterBtn" type="button">Remind me later</button>
+          <button id="profileSubmitBtn" type="submit">Save</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
   <div id="deleteAllDataModal" class="modal-backdrop" hidden aria-hidden="true">
     <section class="modal-card" role="dialog" aria-modal="true" aria-labelledby="deleteAllDataTitle">
       <h3 id="deleteAllDataTitle">Delete All Data</h3>

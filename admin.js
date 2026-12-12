@@ -5,6 +5,8 @@ const newUsernameInput = document.getElementById("newUsername");
 const newPasswordInput = document.getElementById("newPassword");
 const newIsAdminInput = document.getElementById("newIsAdmin");
 const newEmailInput = document.getElementById("newEmail");
+const newFirstNameInput = document.getElementById("newFirstName");
+const newLastNameInput = document.getElementById("newLastName");
 const smtpForm = document.getElementById("smtpForm");
 const smtpTestForm = document.getElementById("smtpTestForm");
 const smtpMessage = document.getElementById("smtpMessage");
@@ -56,8 +58,16 @@ function buildUserRow(user) {
   const userCell = document.createElement("td");
   const userName = document.createElement("div");
   userName.className = "admin-user-name";
-  userName.textContent = user.username;
+  const fullName = `${user.firstName || ""} ${user.lastName || ""}`.trim();
+  userName.textContent = fullName || user.username;
   userCell.appendChild(userName);
+
+  if (fullName) {
+    const usernameMeta = document.createElement("div");
+    usernameMeta.className = "admin-user-meta";
+    usernameMeta.textContent = `Username: ${user.username}`;
+    userCell.appendChild(usernameMeta);
+  }
 
   if (user.email) {
     const emailMeta = document.createElement("div");
@@ -122,6 +132,17 @@ function buildUserRow(user) {
   emailButton.dataset.email = user.email || "";
   emailButton.textContent = user.email ? "Change email" : "Set email";
   actionsWrap.appendChild(emailButton);
+
+  const nameButton = document.createElement("button");
+  nameButton.type = "button";
+  nameButton.className = "back-link admin-action-btn";
+  nameButton.dataset.action = "set-name";
+  nameButton.dataset.userId = user.id;
+  nameButton.dataset.username = user.username;
+  nameButton.dataset.firstName = user.firstName || "";
+  nameButton.dataset.lastName = user.lastName || "";
+  nameButton.textContent = user.firstName || user.lastName ? "Edit name" : "Set name";
+  actionsWrap.appendChild(nameButton);
 
   const deleteButton = document.createElement("button");
   deleteButton.type = "button";
@@ -219,16 +240,18 @@ createUserForm.addEventListener("submit", async (event) => {
   const password = newPasswordInput.value;
   const isAdmin = newIsAdminInput.checked;
   const email = newEmailInput.value.trim();
+  const firstName = newFirstNameInput.value.trim();
+  const lastName = newLastNameInput.value.trim();
 
-  if (!username || !password) {
-    setMessage("Username and password are required.", "error");
+  if (!username || !password || !firstName || !lastName || !email) {
+    setMessage("First name, last name, email, username and password are required.", "error");
     return;
   }
 
   try {
     await apiRequest("/admin/users", {
       method: "POST",
-      body: JSON.stringify({ username, password, isAdmin, email })
+      body: JSON.stringify({ username, password, isAdmin, email, firstName, lastName })
     });
 
     createUserForm.reset();
@@ -256,6 +279,30 @@ usersTableBody.addEventListener("click", async (event) => {
   const username = target.dataset.username;
 
   if (!action || !userId) {
+    return;
+  }
+
+  if (action === "set-name") {
+    const nextFirst = window.prompt(`First name for ${username}:`, target.dataset.firstName || "");
+    if (nextFirst === null) {
+      return;
+    }
+
+    const nextLast = window.prompt(`Last name for ${username}:`, target.dataset.lastName || "");
+    if (nextLast === null) {
+      return;
+    }
+
+    try {
+      await apiRequest(`/admin/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ firstName: nextFirst.trim(), lastName: nextLast.trim() })
+      });
+      setMessage(`Name updated for ${username}.`, "success");
+      await loadUsers();
+    } catch (error) {
+      setMessage(error.message, "error");
+    }
     return;
   }
 

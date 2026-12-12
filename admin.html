@@ -33,16 +33,24 @@
 
         <form id="createUserForm" class="admin-form">
           <label>
+            First name
+            <input id="newFirstName" type="text" maxlength="50" required autocomplete="off" />
+          </label>
+          <label>
+            Last name
+            <input id="newLastName" type="text" maxlength="50" required autocomplete="off" />
+          </label>
+          <label>
+            Email
+            <input id="newEmail" type="email" maxlength="254" required autocomplete="off" />
+          </label>
+          <label>
             Username
             <input id="newUsername" type="text" maxlength="50" required autocomplete="username" />
           </label>
           <label>
             Temporary password
             <input id="newPassword" type="password" minlength="4" required autocomplete="new-password" />
-          </label>
-          <label>
-            Email (optional, for email sign-in)
-            <input id="newEmail" type="email" maxlength="254" autocomplete="off" />
           </label>
           <label class="admin-checkbox-row">
             <input id="newIsAdmin" type="checkbox" />

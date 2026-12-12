@@ -4366,6 +4366,105 @@ function focusEntryFieldAfterDatePick() {
   descriptionInput.focus();
 }
 
+// Existing accounts without a name (or, once email sign-in is on, a verified email) are asked to add them.
+function promptForProfile(authData) {
+  const modal = document.getElementById('profileModal');
+  if (!modal || sessionStorage.getItem('finance-calendar-profile-dismissed') === 'true') {
+    return;
+  }
+
+  const form = document.getElementById('profileForm');
+  const firstNameInput = document.getElementById('profileFirstNameInput');
+  const lastNameInput = document.getElementById('profileLastNameInput');
+  const emailLabel = document.getElementById('profileEmailLabel');
+  const emailInput = document.getElementById('profileEmailInput');
+  const codeLabel = document.getElementById('profileCodeLabel');
+  const codeInput = document.getElementById('profileCodeInput');
+  const message = document.getElementById('profileMessage');
+  const submitBtn = document.getElementById('profileSubmitBtn');
+  const laterBtn = document.getElementById('profileLaterBtn');
+
+  const needsEmail = Boolean(authData.emailVerificationAvailable && !authData.profile.email);
+  let codeSent = false;
+
+  firstNameInput.value = authData.profile.firstName;
+  lastNameInput.value = authData.profile.lastName;
+  emailLabel.classList.toggle('hidden', !needsEmail);
+  emailInput.required = needsEmail;
+  message.textContent = '';
+
+  const closeModal = () => {
+    modal.setAttribute('hidden', '');
+    modal.setAttribute('aria-hidden', 'true');
+  };
+
+  const postJson = async (method, path, body) => {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      credentials: 'include'
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || 'Something went wrong. Please try again.');
+    }
+    return data;
+  };
+
+  laterBtn.onclick = () => {
+    sessionStorage.setItem('finance-calendar-profile-dismissed', 'true');
+    closeModal();
+  };
+
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    submitBtn.disabled = true;
+    message.textContent = '';
+
+    try {
+      if (codeSent) {
+        await postJson('POST', '/profile/email/verify', { code: codeInput.value });
+        closeModal();
+        showToast({ message: 'Profile saved. Your email is verified.', type: 'success' });
+        return;
+      }
+
+      const firstName = firstNameInput.value.trim();
+      const lastName = lastNameInput.value.trim();
+      await postJson('PUT', '/profile', { firstName, lastName });
+
+      const usernameDisplay = document.getElementById('usernameDisplay');
+      if (usernameDisplay) {
+        usernameDisplay.textContent = `Logged in as: ${firstName} ${lastName}`;
+      }
+
+      if (!needsEmail) {
+        closeModal();
+        showToast({ message: 'Profile saved.', type: 'success' });
+        return;
+      }
+
+      await postJson('POST', '/profile/email/request-code', { email: emailInput.value.trim() });
+      codeSent = true;
+      emailInput.readOnly = true;
+      codeLabel.classList.remove('hidden');
+      codeInput.required = true;
+      codeInput.focus();
+      submitBtn.textContent = 'Verify email';
+      message.textContent = `We sent a 6-digit code to ${emailInput.value.trim()}. Enter it above.`;
+    } catch (error) {
+      message.textContent = error.message;
+    } finally {
+      submitBtn.disabled = false;
+    }
+  };
+
+  modal.removeAttribute('hidden');
+  modal.setAttribute('aria-hidden', 'false');
+  (firstNameInput.value ? (lastNameInput.value ? emailInput : lastNameInput) : firstNameInput).focus();
+}
+
 async function initialize() {
   try {
     loadSidebarNotepads();
@@ -4380,10 +4479,17 @@ async function initialize() {
       return;
     }
     
-    // Display username
+    // Display name (falls back to the username for accounts without a name yet)
     const usernameDisplay = document.getElementById('usernameDisplay');
+    const profileName = authData.profile
+      ? `${authData.profile.firstName} ${authData.profile.lastName}`.trim()
+      : '';
     if (usernameDisplay) {
-      usernameDisplay.textContent = `Logged in as: ${authData.username}`;
+      usernameDisplay.textContent = `Logged in as: ${profileName || authData.username}`;
+    }
+
+    if (authData.profile && !authData.profileComplete) {
+      promptForProfile(authData);
     }
 
     const adminConsoleLink = document.getElementById('adminConsoleLink');

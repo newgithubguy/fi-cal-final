@@ -185,7 +185,10 @@ function initializeDatabase() {
         expires_at INTEGER NOT NULL,
         attempts INTEGER NOT NULL DEFAULT 0,
         used INTEGER NOT NULL DEFAULT 0,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        first_name TEXT,
+        last_name TEXT,
+        user_id TEXT
       )
     `);
 
@@ -232,6 +235,21 @@ async function migrateLegacySchema() {
     console.log('Migration: added users.email');
   }
   await dbRun('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
+
+  for (const column of ['first_name', 'last_name']) {
+    if (!userColumnNames.has(column)) {
+      await dbRun(`ALTER TABLE users ADD COLUMN ${column} TEXT`);
+      console.log(`Migration: added users.${column}`);
+    }
+  }
+
+  const loginCodeColumns = new Set((await dbAll('PRAGMA table_info(login_codes)')).map((col) => col.name));
+  for (const column of ['first_name', 'last_name', 'user_id']) {
+    if (!loginCodeColumns.has(column)) {
+      await dbRun(`ALTER TABLE login_codes ADD COLUMN ${column} TEXT`);
+      console.log(`Migration: added login_codes.${column}`);
+    }
+  }
 
   const adminCount = await dbGet('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1');
   if (!adminCount || adminCount.count === 0) {
@@ -486,12 +504,29 @@ function generateUuid() {
 
 // Authentication Routes
 
-// Register
+// Register: only used to create the very first (admin) account. After that, new users
+// register with first name, last name and email through the email sign-in flow.
 app.post('/api/auth/register', async (req, res) => {
   try {
+    const userCountRow = await dbGet('SELECT COUNT(*) AS count FROM users');
+    if (userCountRow && userCountRow.count > 0) {
+      return res.status(403).json({ error: 'Registration is by email. Use "Create account" with your email address.' });
+    }
+
     const username = String(req.body?.username || '').trim();
     const password = String(req.body?.password || '').trim();
-    
+    const firstName = normalizeName(req.body?.firstName);
+    const lastName = normalizeName(req.body?.lastName);
+    const email = normalizeEmail(req.body?.email);
+
+    if (!firstName || !lastName) {
+      return res.status(400).json({ error: 'First name and last name are required' });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address' });
+    }
+
     if (!username || !password) {
       return res.status(400).json({ error: 'Username and password required' });
     }
@@ -506,16 +541,17 @@ app.post('/api/auth/register', async (req, res) => {
       return res.status(400).json({ error: 'Username already exists' });
     }
 
-    const userCountRow = await dbGet('SELECT COUNT(*) AS count FROM users');
-    const isAdmin = !userCountRow || userCountRow.count === 0 ? 1 : 0;
+    const isAdmin = 1;
     
     // Hash password
     const passwordHash = await bcrypt.hash(password, 10);
     const userId = generateUuid();
     
     // Create user
-    await dbRun('INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, ?, ?)', 
-      [userId, username, passwordHash, isAdmin]);
+    await dbRun(
+      'INSERT INTO users (id, username, email, first_name, last_name, password_hash, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, username, email, firstName, lastName, passwordHash, isAdmin]
+    );
     
     // Create session
     req.session.userId = userId;
@@ -609,16 +645,35 @@ app.post('/api/auth/logout', (req, res) => {
 });
 
 // Check auth status
-app.get('/api/auth/status', (req, res) => {
-  if (req.session && req.session.userId) {
-    res.json({
-      authenticated: true,
-      username: req.session.username,
-      isAdmin: Boolean(req.session.isAdmin)
-    });
-  } else {
-    res.json({ authenticated: false });
+app.get('/api/auth/status', async (req, res) => {
+  if (!req.session || !req.session.userId) {
+    return res.json({ authenticated: false });
   }
+
+  const status = {
+    authenticated: true,
+    username: req.session.username,
+    isAdmin: Boolean(req.session.isAdmin)
+  };
+
+  try {
+    const user = await dbGet('SELECT first_name, last_name, email FROM users WHERE id = ?', [req.session.userId]);
+    if (user) {
+      // The email only has to be collected once email sign-in is available to verify it.
+      const emailVerificationAvailable = isEmailLoginAvailable(await getSmtpConfig());
+      status.profile = {
+        firstName: user.first_name || '',
+        lastName: user.last_name || '',
+        email: user.email || ''
+      };
+      status.emailVerificationAvailable = emailVerificationAvailable;
+      status.profileComplete = Boolean(user.first_name && user.last_name && (user.email || !emailVerificationAvailable));
+    }
+  } catch (error) {
+    console.error('Auth status profile error:', error);
+  }
+
+  res.json(status);
 });
 
 // Email sign-in (one-time code / magic link) and SMTP settings
@@ -703,6 +758,11 @@ function allowRequest(bucket, key, max, windowMs = RATE_WINDOW_MS) {
 
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
+}
+
+function normalizeName(value) {
+  const name = String(value || '').trim().replace(/\s+/g, ' ');
+  return name.length >= 1 && name.length <= 50 && !/[\x00-\x1f<>]/.test(name) ? name : '';
 }
 
 function isValidEmail(value) {
@@ -790,10 +850,14 @@ async function sendEmail(config, message) {
 
 app.get('/api/auth/config', async (req, res) => {
   try {
-    res.json({ emailLoginEnabled: isEmailLoginAvailable(await getSmtpConfig()) });
+    const userCount = await dbGet('SELECT COUNT(*) AS count FROM users');
+    res.json({
+      emailLoginEnabled: isEmailLoginAvailable(await getSmtpConfig()),
+      needsSetup: !userCount || userCount.count === 0
+    });
   } catch (error) {
     console.error('Auth config error:', error);
-    res.json({ emailLoginEnabled: false });
+    res.json({ emailLoginEnabled: false, needsSetup: false });
   }
 });
 
@@ -813,6 +877,14 @@ app.post('/api/auth/email/request-code', async (req, res) => {
       return res.status(400).json({ error: 'Enter a valid email address' });
     }
 
+    // Names are sent when registering; they are only used if no account exists for this email yet.
+    const hasNames = Boolean(req.body?.firstName || req.body?.lastName);
+    const firstName = normalizeName(req.body?.firstName);
+    const lastName = normalizeName(req.body?.lastName);
+    if (hasNames && (!firstName || !lastName)) {
+      return res.status(400).json({ error: 'First name and last name are required (50 characters max)' });
+    }
+
     // Every address gets the same response, so this cannot be used to discover registered emails.
     const now = Date.now();
     const recent = await dbGet(
@@ -826,10 +898,10 @@ app.post('/api/auth/email/request-code', async (req, res) => {
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     const token = crypto.randomBytes(32).toString('hex');
 
-    await dbRun('UPDATE login_codes SET used = 1 WHERE email = ? AND used = 0', [email]);
+    await dbRun('UPDATE login_codes SET used = 1 WHERE email = ? AND used = 0 AND user_id IS NULL', [email]);
     await dbRun(
-      'INSERT INTO login_codes (id, email, code_hash, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-      [generateUuid(), email, hashValue(code), hashValue(token), now + CODE_TTL_MS, now]
+      'INSERT INTO login_codes (id, email, code_hash, token_hash, expires_at, created_at, first_name, last_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [generateUuid(), email, hashValue(code), hashValue(token), now + CODE_TTL_MS, now, firstName || null, lastName || null]
     );
 
     // The link only uses the configured base URL, never the request's Host header.
@@ -862,12 +934,25 @@ app.post('/api/auth/email/request-code', async (req, res) => {
 });
 
 async function completeEmailLogin(req, res, loginCode) {
+  let user = await dbGet('SELECT * FROM users WHERE email = ?', [loginCode.email]);
+
+  // A new account needs a first and last name. They come from the registration request, or from
+  // this request when someone signs in with an email that has no account yet.
+  let firstName = '';
+  let lastName = '';
+  if (!user) {
+    firstName = loginCode.first_name || normalizeName(req.body?.firstName);
+    lastName = loginCode.last_name || normalizeName(req.body?.lastName);
+    if (!firstName || !lastName) {
+      return res.json({ success: false, needsProfile: true });
+    }
+  }
+
   const claimed = await dbRun('UPDATE login_codes SET used = 1 WHERE id = ? AND used = 0', [loginCode.id]);
   if (!claimed.changes) {
     return res.status(401).json({ error: 'Invalid or expired code' });
   }
 
-  let user = await dbGet('SELECT * FROM users WHERE email = ?', [loginCode.email]);
   if (!user) {
     const usernameTaken = await dbGet('SELECT id FROM users WHERE username = ?', [loginCode.email]);
     if (usernameTaken) {
@@ -877,8 +962,8 @@ async function completeEmailLogin(req, res, loginCode) {
     const userId = generateUuid();
     const unusablePasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
     await dbRun(
-      'INSERT INTO users (id, username, email, password_hash, is_admin) VALUES (?, ?, ?, ?, 0)',
-      [userId, loginCode.email, loginCode.email, unusablePasswordHash]
+      'INSERT INTO users (id, username, email, first_name, last_name, password_hash, is_admin) VALUES (?, ?, ?, ?, ?, ?, 0)',
+      [userId, loginCode.email, loginCode.email, firstName, lastName, unusablePasswordHash]
     );
     user = { id: userId, username: loginCode.email };
   }
@@ -904,7 +989,7 @@ app.post('/api/auth/email/verify-code', async (req, res) => {
     }
 
     const loginCode = await dbGet(
-      'SELECT * FROM login_codes WHERE email = ? AND used = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+      'SELECT * FROM login_codes WHERE email = ? AND used = 0 AND user_id IS NULL AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
       [email, Date.now()]
     );
 
@@ -936,7 +1021,7 @@ app.post('/api/auth/email/verify-link', async (req, res) => {
     }
 
     const loginCode = await dbGet(
-      'SELECT * FROM login_codes WHERE token_hash = ? AND used = 0 AND expires_at > ?',
+      'SELECT * FROM login_codes WHERE token_hash = ? AND used = 0 AND user_id IS NULL AND expires_at > ?',
       [hashValue(token), Date.now()]
     );
 
@@ -948,6 +1033,115 @@ app.post('/api/auth/email/verify-link', async (req, res) => {
   } catch (error) {
     console.error('Verify link error:', error);
     res.status(500).json({ error: 'Sign-in failed' });
+  }
+});
+
+// Profile completion for existing users (first name, last name, verified email)
+
+app.put('/api/profile', requireAuth, async (req, res) => {
+  try {
+    const firstName = normalizeName(req.body?.firstName);
+    const lastName = normalizeName(req.body?.lastName);
+    if (!firstName || !lastName) {
+      return res.status(400).json({ error: 'First name and last name are required (50 characters max)' });
+    }
+
+    await dbRun('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?', [firstName, lastName, req.session.userId]);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Update profile error:', error);
+    res.status(500).json({ error: 'Failed to save your name' });
+  }
+});
+
+app.post('/api/profile/email/request-code', requireAuth, async (req, res) => {
+  try {
+    const config = await getSmtpConfig();
+    if (!isEmailLoginAvailable(config)) {
+      return res.status(503).json({ error: 'Email verification is not available right now' });
+    }
+
+    if (!allowRequest('profile-email', `${req.session.userId}`, 10)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address' });
+    }
+
+    const owner = await dbGet('SELECT id FROM users WHERE email = ? AND id != ?', [email, req.session.userId]);
+    if (owner) {
+      return res.status(400).json({ error: 'That email address is already used by another account' });
+    }
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const now = Date.now();
+
+    await dbRun('UPDATE login_codes SET used = 1 WHERE user_id = ? AND used = 0', [req.session.userId]);
+    await dbRun(
+      'INSERT INTO login_codes (id, email, code_hash, token_hash, expires_at, created_at, user_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [generateUuid(), email, hashValue(code), hashValue(crypto.randomBytes(32).toString('hex')), now + CODE_TTL_MS, now, req.session.userId]
+    );
+
+    try {
+      await sendEmail(config, {
+        to: email,
+        subject: `Your Fi-Cal verification code: ${code}`,
+        text: `Your Fi-Cal email verification code is: ${code}\n\nThis code expires in ${CODE_TTL_MS / 60000} minutes. If you did not request it, you can ignore this email.`
+      });
+    } catch (error) {
+      console.error('Failed to send verification email:', error.message);
+      return res.status(502).json({ error: 'Could not send the email. Please try again later.' });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Profile email request error:', error);
+    res.status(500).json({ error: 'Could not send a verification code' });
+  }
+});
+
+app.post('/api/profile/email/verify', requireAuth, async (req, res) => {
+  try {
+    if (!allowRequest('verify', req.ip, 30)) {
+      return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+    }
+
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the 6-digit code from your email' });
+    }
+
+    const loginCode = await dbGet(
+      'SELECT * FROM login_codes WHERE user_id = ? AND used = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+      [req.session.userId, Date.now()]
+    );
+
+    if (!loginCode || loginCode.attempts >= MAX_CODE_ATTEMPTS) {
+      return res.status(401).json({ error: 'Invalid or expired code' });
+    }
+
+    if (!safeEqualHex(hashValue(code), loginCode.code_hash)) {
+      await dbRun('UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?', [loginCode.id]);
+      return res.status(401).json({ error: 'Invalid or expired code' });
+    }
+
+    const owner = await dbGet('SELECT id FROM users WHERE email = ? AND id != ?', [loginCode.email, req.session.userId]);
+    if (owner) {
+      return res.status(400).json({ error: 'That email address is already used by another account' });
+    }
+
+    const claimed = await dbRun('UPDATE login_codes SET used = 1 WHERE id = ? AND used = 0', [loginCode.id]);
+    if (!claimed.changes) {
+      return res.status(401).json({ error: 'Invalid or expired code' });
+    }
+
+    await dbRun('UPDATE users SET email = ? WHERE id = ?', [loginCode.email, req.session.userId]);
+    res.json({ success: true, email: loginCode.email });
+  } catch (error) {
+    console.error('Profile email verify error:', error);
+    res.status(500).json({ error: 'Could not verify the code' });
   }
 });
 
@@ -1050,6 +1244,8 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
         u.id,
         u.username,
         u.email,
+        u.first_name,
+        u.last_name,
         u.is_admin,
         u.created_at,
         COUNT(DISTINCT a.id) AS account_count,
@@ -1057,7 +1253,7 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
       FROM users u
       LEFT JOIN accounts a ON a.user_id = u.id
       LEFT JOIN transactions t ON t.account_id = a.id
-      GROUP BY u.id, u.username, u.email, u.is_admin, u.created_at
+      GROUP BY u.id, u.username, u.email, u.first_name, u.last_name, u.is_admin, u.created_at
       ORDER BY u.created_at ASC, u.username ASC`
     );
 
@@ -1066,6 +1262,8 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
         id: user.id,
         username: user.username,
         email: user.email || '',
+        firstName: user.first_name || '',
+        lastName: user.last_name || '',
         isAdmin: Boolean(user.is_admin),
         createdAt: user.created_at,
         accountCount: user.account_count || 0,
@@ -1099,14 +1297,19 @@ app.post('/api/admin/users', requireAdmin, async (req, res) => {
     }
 
     const email = normalizeEmail(req.body?.email);
-    if (email) {
-      if (!isValidEmail(email)) {
-        return res.status(400).json({ error: 'Enter a valid email address' });
-      }
+    const firstName = normalizeName(req.body?.firstName);
+    const lastName = normalizeName(req.body?.lastName);
 
-      if (await dbGet('SELECT id FROM users WHERE email = ?', [email])) {
-        return res.status(400).json({ error: 'Email is already linked to another user' });
-      }
+    if (!firstName || !lastName) {
+      return res.status(400).json({ error: 'First name and last name are required (50 characters max)' });
+    }
+
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address' });
+    }
+
+    if (await dbGet('SELECT id FROM users WHERE email = ?', [email])) {
+      return res.status(400).json({ error: 'Email is already linked to another user' });
     }
 
     const userId = generateUuid();
@@ -1114,8 +1317,8 @@ app.post('/api/admin/users', requireAdmin, async (req, res) => {
     const adminFlag = isAdmin ? 1 : 0;
 
     await dbRun(
-      'INSERT INTO users (id, username, email, password_hash, is_admin) VALUES (?, ?, ?, ?, ?)',
-      [userId, username.trim(), email || null, passwordHash, adminFlag]
+      'INSERT INTO users (id, username, email, first_name, last_name, password_hash, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, username.trim(), email, firstName, lastName, passwordHash, adminFlag]
     );
 
     res.status(201).json({ success: true, id: userId });
@@ -1159,6 +1362,17 @@ app.patch('/api/admin/users/:userId', requireAdmin, async (req, res) => {
 
       const passwordHash = await bcrypt.hash(password, 10);
       await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, userId]);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'firstName')
+      || Object.prototype.hasOwnProperty.call(req.body || {}, 'lastName')) {
+      const firstName = normalizeName(req.body.firstName);
+      const lastName = normalizeName(req.body.lastName);
+      if (!firstName || !lastName) {
+        return res.status(400).json({ error: 'First name and last name are required (50 characters max)' });
+      }
+
+      await dbRun('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?', [firstName, lastName, userId]);
     }
 
     if (Object.prototype.hasOwnProperty.call(req.body || {}, 'email')) {

@@ -159,6 +159,9 @@
       flex: 1;
       border-top: 1px solid #d9c7a4;
     }
+    .email-divider.is-hidden {
+      display: none;
+    }
     .email-section .login-form {
       margin-top: 1rem;
     }
@@ -196,6 +199,21 @@
     <div id="infoMessage" class="info-message is-hidden"></div>
     
     <form id="authForm" class="login-form">
+      <div id="setupFields" class="login-form is-hidden">
+        <div class="form-group">
+          <label for="setupFirstName">First name</label>
+          <input type="text" id="setupFirstName" maxlength="50" autocomplete="given-name" />
+        </div>
+        <div class="form-group">
+          <label for="setupLastName">Last name</label>
+          <input type="text" id="setupLastName" maxlength="50" autocomplete="family-name" />
+        </div>
+        <div class="form-group">
+          <label for="setupEmail">Email address</label>
+          <input type="email" id="setupEmail" maxlength="254" autocomplete="email" />
+        </div>
+      </div>
+
       <div class="form-group">
         <label for="username">Username</label>
         <input type="text" id="username" name="username" required autocomplete="username" />
@@ -216,10 +234,20 @@
     </div>
 
     <div id="emailSection" class="email-section is-hidden">
-      <div class="email-divider"><span>or</span></div>
+      <div id="emailDivider" class="email-divider"><span>or</span></div>
       <button type="button" class="btn-secondary" id="emailToggleBtn">Sign in with email</button>
 
       <form id="emailRequestForm" class="login-form is-hidden">
+        <div id="registerNameFields" class="login-form is-hidden">
+          <div class="form-group">
+            <label for="registerFirstName">First name</label>
+            <input type="text" id="registerFirstName" maxlength="50" autocomplete="given-name" />
+          </div>
+          <div class="form-group">
+            <label for="registerLastName">Last name</label>
+            <input type="text" id="registerLastName" maxlength="50" autocomplete="family-name" />
+          </div>
+        </div>
         <div class="form-group">
           <label for="emailInput">Email address</label>
           <input type="email" id="emailInput" name="email" required autocomplete="email" maxlength="254" />
@@ -228,7 +256,17 @@
       </form>
 
       <form id="emailCodeForm" class="login-form is-hidden">
-        <div class="form-group">
+        <div id="profileFields" class="login-form is-hidden">
+          <div class="form-group">
+            <label for="profileFirstName">First name</label>
+            <input type="text" id="profileFirstName" maxlength="50" autocomplete="given-name" />
+          </div>
+          <div class="form-group">
+            <label for="profileLastName">Last name</label>
+            <input type="text" id="profileLastName" maxlength="50" autocomplete="family-name" />
+          </div>
+        </div>
+        <div id="codeGroup" class="form-group">
           <label for="codeInput">6-digit code</label>
           <input type="text" id="codeInput" name="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" />
         </div>
@@ -289,29 +327,79 @@
     }
     
     // Toggle between login and register
-    toggleLink.addEventListener('click', (e) => {
-      if (forceAdminMode) {
-        e.preventDefault();
-        return;
+    const setupFields = document.getElementById('setupFields');
+    const setupFirstName = document.getElementById('setupFirstName');
+    const setupLastName = document.getElementById('setupLastName');
+    const setupEmail = document.getElementById('setupEmail');
+    let authConfig = { emailLoginEnabled: false, needsSetup: false };
+    const configReady = forceAdminMode ? Promise.resolve() : loadAuthConfig();
+
+    async function loadAuthConfig() {
+      try {
+        const response = await fetch(`${API_BASE_URL}/auth/config`, { credentials: 'include' });
+        authConfig = await response.json();
+      } catch (error) {
+        console.error('Auth config failed:', error);
       }
-      e.preventDefault();
-      isLoginMode = !isLoginMode;
-      
-      if (isLoginMode) {
+    }
+
+    function setRegisterMode(registering) {
+      isLoginMode = !registering;
+      hideError();
+      infoMessage.classList.add('is-hidden');
+      emailRequestForm.classList.add('is-hidden');
+      emailCodeForm.classList.add('is-hidden');
+
+      const showSetup = registering && authConfig.needsSetup;
+      const showEmailRegister = registering && !authConfig.needsSetup && authConfig.emailLoginEnabled;
+      const registrationUnavailable = registering && !authConfig.needsSetup && !authConfig.emailLoginEnabled;
+
+      authForm.classList.toggle('is-hidden', registering && !showSetup);
+      setupFields.classList.toggle('is-hidden', !showSetup);
+      for (const input of [setupFirstName, setupLastName, setupEmail]) {
+        input.required = showSetup;
+      }
+      adminLoginBtn.classList.toggle('is-hidden', registering);
+
+      emailSection.classList.toggle('is-hidden', !(authConfig.emailLoginEnabled && !showSetup) || registrationUnavailable);
+      emailDivider.classList.toggle('is-hidden', registering);
+      emailToggleBtn.classList.toggle('is-hidden', registering);
+      registerNameFields.classList.toggle('is-hidden', !showEmailRegister);
+      for (const input of [registerFirstName, registerLastName]) {
+        input.required = showEmailRegister;
+      }
+      sendCodeBtn.textContent = showEmailRegister ? 'Email me a code to create my account' : 'Email me a sign-in code';
+      if (showEmailRegister) {
+        emailRequestForm.classList.remove('is-hidden');
+        registerFirstName.focus();
+      }
+
+      if (registering) {
+        formTitle.textContent = showSetup ? 'Create the administrator account' : 'Create new account';
+        submitBtn.textContent = 'Register';
+        toggleText.textContent = 'Already have an account?';
+        toggleLink.textContent = 'Login';
+        passwordInput.setAttribute('autocomplete', 'new-password');
+        if (registrationUnavailable) {
+          showError('Registration is not available yet. Ask an administrator to enable email sign-in.');
+        }
+      } else {
         formTitle.textContent = 'Login to your account';
         submitBtn.textContent = 'Login';
         toggleText.textContent = "Don't have an account?";
         toggleLink.textContent = 'Register';
         passwordInput.setAttribute('autocomplete', 'current-password');
-      } else {
-        formTitle.textContent = 'Create new account';
-        submitBtn.textContent = 'Register';
-        toggleText.textContent = 'Already have an account?';
-        toggleLink.textContent = 'Login';
-        passwordInput.setAttribute('autocomplete', 'new-password');
       }
-      
-      hideError();
+    }
+
+    toggleLink.addEventListener('click', async (e) => {
+      e.preventDefault();
+      if (forceAdminMode) {
+        return;
+      }
+
+      await configReady;
+      setRegisterMode(isLoginMode);
     });
     
     // Handle form submission
@@ -320,8 +408,12 @@
       
       const username = usernameInput.value.trim();
       const password = passwordInput.value;
+      const registering = !forceAdminMode && !isLoginMode;
+      const firstName = setupFirstName.value.trim();
+      const lastName = setupLastName.value.trim();
+      const email = setupEmail.value.trim();
       
-      if (!username || !password) {
+      if (!username || !password || (registering && (!firstName || !lastName || !email))) {
         showError('Please fill in all fields');
         return;
       }
@@ -341,7 +433,7 @@
         const response = await fetch(`${API_BASE_URL}${endpoint}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify(registering ? { username, password, firstName, lastName, email } : { username, password }),
           credentials: 'include'
         });
         
@@ -380,16 +472,25 @@
       errorMessage.classList.add('is-hidden');
     }
 
-    // Email sign-in (one-time code or magic link)
+    // Email sign-in (one-time code or magic link) and email registration
     const emailSection = document.getElementById('emailSection');
+    const emailDivider = document.getElementById('emailDivider');
     const emailToggleBtn = document.getElementById('emailToggleBtn');
     const emailRequestForm = document.getElementById('emailRequestForm');
     const emailCodeForm = document.getElementById('emailCodeForm');
     const emailInput = document.getElementById('emailInput');
     const codeInput = document.getElementById('codeInput');
+    const codeGroup = document.getElementById('codeGroup');
     const sendCodeBtn = document.getElementById('sendCodeBtn');
     const verifyCodeBtn = document.getElementById('verifyCodeBtn');
     const changeEmailBtn = document.getElementById('changeEmailBtn');
+    const registerNameFields = document.getElementById('registerNameFields');
+    const registerFirstName = document.getElementById('registerFirstName');
+    const registerLastName = document.getElementById('registerLastName');
+    const profileFields = document.getElementById('profileFields');
+    const profileFirstName = document.getElementById('profileFirstName');
+    const profileLastName = document.getElementById('profileLastName');
+    let pendingToken = null;
 
     async function postJson(endpoint, body) {
       const response = await fetch(`${API_BASE_URL}${endpoint}`, {
@@ -412,15 +513,32 @@
         return;
       }
 
-      try {
-        const response = await fetch(`${API_BASE_URL}/auth/config`, { credentials: 'include' });
-        const config = await response.json();
-        if (config.emailLoginEnabled) {
-          emailSection.classList.remove('is-hidden');
-        }
-      } catch (error) {
-        console.error('Auth config failed:', error);
+      await configReady;
+      if (authConfig.emailLoginEnabled && !authConfig.needsSetup) {
+        emailSection.classList.remove('is-hidden');
       }
+    }
+
+    // Someone who signs in with an email that has no account yet is asked for their name.
+    function askForName(message, hideCode) {
+      profileFields.classList.remove('is-hidden');
+      profileFirstName.required = true;
+      profileLastName.required = true;
+      codeGroup.classList.toggle('is-hidden', hideCode);
+      codeInput.required = !hideCode;
+      emailRequestForm.classList.add('is-hidden');
+      emailCodeForm.classList.remove('is-hidden');
+      showInfo(message);
+      profileFirstName.focus();
+    }
+
+    function resetCodeForm() {
+      profileFields.classList.add('is-hidden');
+      profileFirstName.required = false;
+      profileLastName.required = false;
+      codeGroup.classList.remove('is-hidden');
+      codeInput.required = true;
+      pendingToken = null;
     }
 
     emailToggleBtn.addEventListener('click', () => {
@@ -438,14 +556,29 @@
       sendCodeBtn.disabled = true;
       hideError();
 
+      const registering = !registerNameFields.classList.contains('is-hidden');
+      const payload = { email: emailInput.value.trim() };
+      if (registering) {
+        payload.firstName = registerFirstName.value.trim();
+        payload.lastName = registerLastName.value.trim();
+        if (!payload.firstName || !payload.lastName) {
+          showError('Please enter your first and last name');
+          sendCodeBtn.disabled = false;
+          return;
+        }
+      }
+
       try {
-        const { ok, data } = await postJson('/auth/email/request-code', { email: emailInput.value.trim() });
+        const { ok, data } = await postJson('/auth/email/request-code', payload);
         if (ok) {
+          resetCodeForm();
           emailRequestForm.classList.add('is-hidden');
           emailCodeForm.classList.remove('is-hidden');
           codeInput.value = '';
           codeInput.focus();
-          showInfo('If that address can sign in, a code is on its way. Enter it below or use the link in the email.');
+          showInfo(registering
+            ? 'A code is on its way. Enter it below to create your account.'
+            : 'If that address can sign in, a code is on its way. Enter it below or use the link in the email.');
         } else {
           showError(data.error || 'Could not send a code');
         }
@@ -462,16 +595,23 @@
       verifyCodeBtn.disabled = true;
       hideError();
 
+      const names = profileFields.classList.contains('is-hidden')
+        ? {}
+        : { firstName: profileFirstName.value.trim(), lastName: profileLastName.value.trim() };
+
       try {
-        const { ok, data } = await postJson('/auth/email/verify-code', {
-          email: emailInput.value.trim(),
-          code: codeInput.value
-        });
+        const { ok, data } = pendingToken
+          ? await postJson('/auth/email/verify-link', { token: pendingToken, ...names })
+          : await postJson('/auth/email/verify-code', { email: emailInput.value.trim(), code: codeInput.value, ...names });
         if (ok) {
           window.location.href = '/index.html';
           return;
         }
-        showError(data.error || 'Invalid or expired code');
+        if (data.needsProfile) {
+          askForName('There is no account for this email yet. Enter your name to create one.', Boolean(pendingToken));
+        } else {
+          showError(data.error || 'Invalid or expired code');
+        }
       } catch (error) {
         console.error('Verify code error:', error);
         showError('Connection error. Please try again.');
@@ -481,6 +621,7 @@
     });
 
     changeEmailBtn.addEventListener('click', () => {
+      resetCodeForm();
       emailCodeForm.classList.add('is-hidden');
       emailRequestForm.classList.remove('is-hidden');
       infoMessage.classList.add('is-hidden');
@@ -502,6 +643,14 @@
         const { ok, data } = await postJson('/auth/email/verify-link', { token });
         if (ok) {
           window.location.href = '/index.html';
+          return;
+        }
+        if (data.needsProfile) {
+          pendingToken = token;
+          emailSection.classList.remove('is-hidden');
+          emailToggleBtn.classList.add('is-hidden');
+          emailDivider.classList.add('is-hidden');
+          askForName('Welcome! Enter your name to finish creating your account.', true);
           return;
         }
         showError(data.error || 'This sign-in link is invalid or has expired.');
