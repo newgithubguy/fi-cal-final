@@ -63,6 +63,9 @@ body.dashboard-page {
 .current-month-page-sidebar {
   width: 340px;
   padding: 16px 16px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   align-self: start;
   position: sticky;
   top: 0;
@@ -830,7 +833,7 @@ body.dashboard-page.right-panel-hidden {
   margin: 12px 0 0;
   display: grid;
   gap: 8px;
-  max-height: 360px;
+  max-height: 280px;
   overflow-y: auto;
 }
 

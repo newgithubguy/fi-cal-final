@@ -42,10 +42,7 @@ const weekendMoveToFridayInput = document.getElementById("weekendMoveToFridayInp
 const weekendMoveToFridayLabel = document.getElementById("weekendMoveToFridayLabel");
 const transactionList = document.getElementById("transactionList");
 const transactionListTitle = document.getElementById("transactionListTitle");
-const currentMonthTransactionList = document.getElementById("currentMonthTransactionList");
-const currentMonthTransactionsTitle = document.getElementById("currentMonthTransactionsTitle");
-const currentMonthTransactionsBody = document.getElementById("currentMonthTransactionsBody");
-const currentMonthTransactionsToggle = document.getElementById("currentMonthTransactionsToggle");
+const monthPanels = Array.from(document.querySelectorAll(".month-panel"));
 const transactionSearchInput = document.getElementById("transactionSearchInput");
 const transactionSearchCount = document.getElementById("transactionSearchCount");
 const monthChangeDisplay = document.getElementById("monthChangeDisplay");
@@ -566,14 +563,21 @@ if (toggleRightPanelBtn) {
 setPanelLayout(getSavedPanelLayout());
 applyRightPanelVisibility(getSavedRightPanelVisibility());
 
-if (currentMonthTransactionsToggle && currentMonthTransactionsBody) {
-  currentMonthTransactionsToggle.addEventListener("click", () => {
-    const isCollapsed = currentMonthTransactionsBody.classList.toggle("hidden");
-    currentMonthTransactionsToggle.textContent = isCollapsed ? "+" : "−";
-    currentMonthTransactionsToggle.setAttribute("aria-expanded", String(!isCollapsed));
-    currentMonthTransactionsToggle.setAttribute("aria-label", isCollapsed ? "Expand current month transactions" : "Collapse current month transactions");
+monthPanels.forEach((panel) => {
+  const toggle = panel.querySelector(".month-panel-toggle");
+  const body = panel.querySelector(".month-panel-body");
+  const label = panel.dataset.monthLabel;
+  if (!toggle || !body) {
+    return;
+  }
+
+  toggle.addEventListener("click", () => {
+    const isCollapsed = body.classList.toggle("hidden");
+    toggle.textContent = isCollapsed ? "+" : "−";
+    toggle.setAttribute("aria-expanded", String(!isCollapsed));
+    toggle.setAttribute("aria-label", `${isCollapsed ? "Expand" : "Collapse"} ${label} month transactions`);
   });
-}
+});
 
 let pendingEditData = null;
 
@@ -2928,18 +2932,26 @@ function renderTransactions() {
   }
 }
 
-function renderCurrentMonthTransactions() {
-  if (!currentMonthTransactionList) {
+function renderMonthPanels() {
+  monthPanels.forEach((panel) => {
+    renderMonthPanel(panel, Number.parseInt(panel.dataset.monthOffset, 10) || 0);
+  });
+}
+
+function renderMonthPanel(panel, monthOffset) {
+  const list = panel.querySelector(".month-transaction-list");
+  if (!list) {
     return;
   }
 
-  const monthName = currentMonth.toLocaleDateString(undefined, { month: "long", year: "numeric" });
-  if (currentMonthTransactionsTitle) {
-    currentMonthTransactionsTitle.textContent = `${monthName} Transactions`;
+  const monthStart = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + monthOffset, 1);
+  const monthEnd = new Date(monthStart.getFullYear(), monthStart.getMonth() + 1, 0);
+  const monthName = monthStart.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const title = panel.querySelector(".month-panel-title");
+  if (title) {
+    title.textContent = `${monthName} Transactions`;
   }
 
-  const monthStart = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1);
-  const monthEnd = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0);
   const startKey = toDateKey(monthStart);
   const endKey = toDateKey(monthEnd);
 
@@ -2947,13 +2959,13 @@ function renderCurrentMonthTransactions() {
     .filter((item) => item.date >= startKey && item.date <= endKey)
     .sort((a, b) => a.date.localeCompare(b.date) || a.description.localeCompare(b.description));
 
-  currentMonthTransactionList.innerHTML = "";
+  list.innerHTML = "";
 
   if (!visibleItems.length) {
     const empty = document.createElement("li");
     empty.className = "month-transaction-empty";
     empty.textContent = "No transactions for this month.";
-    currentMonthTransactionList.appendChild(empty);
+    list.appendChild(empty);
     return;
   }
 
@@ -2984,7 +2996,7 @@ function renderCurrentMonthTransactions() {
       }
     });
 
-    currentMonthTransactionList.appendChild(row);
+    list.appendChild(row);
   });
 }
 
@@ -3057,7 +3069,7 @@ function updateCurrentAccountFieldColor(activeAccount) {
 function render() {
   renderCalendar();
   renderTransactions();
-  renderCurrentMonthTransactions();
+  renderMonthPanels();
   renderSelectedDayTransactionsNotepad();
   renderAccounts();
 }

@@ -271,13 +271,33 @@
   </main>
 
   <aside id="currentMonthSidebar" class="current-month-page-sidebar">
-    <section id="currentMonthTransactionsWindow" class="card resizable-window current-month-sidebar">
+    <section class="card resizable-window current-month-sidebar month-panel" data-month-offset="-1" data-month-label="previous">
       <div class="list-header month-panel-header">
-        <h3 id="currentMonthTransactionsTitle">Current Month Transactions</h3>
-        <button id="currentMonthTransactionsToggle" type="button" class="sidebar-toggle" aria-expanded="true" aria-label="Collapse current month transactions">−</button>
+        <h3 class="month-panel-title">Previous Month Transactions</h3>
+        <button type="button" class="sidebar-toggle month-panel-toggle" aria-expanded="true" aria-label="Collapse previous month transactions">−</button>
       </div>
-      <div id="currentMonthTransactionsBody" class="current-month-transactions-body">
-        <ul id="currentMonthTransactionList" class="month-transaction-list"></ul>
+      <div class="current-month-transactions-body month-panel-body">
+        <ul class="month-transaction-list"></ul>
+      </div>
+    </section>
+
+    <section class="card resizable-window current-month-sidebar month-panel" data-month-offset="0" data-month-label="current">
+      <div class="list-header month-panel-header">
+        <h3 class="month-panel-title">Current Month Transactions</h3>
+        <button type="button" class="sidebar-toggle month-panel-toggle" aria-expanded="true" aria-label="Collapse current month transactions">−</button>
+      </div>
+      <div class="current-month-transactions-body month-panel-body">
+        <ul class="month-transaction-list"></ul>
+      </div>
+    </section>
+
+    <section class="card resizable-window current-month-sidebar month-panel" data-month-offset="1" data-month-label="following">
+      <div class="list-header month-panel-header">
+        <h3 class="month-panel-title">Following Month Transactions</h3>
+        <button type="button" class="sidebar-toggle month-panel-toggle" aria-expanded="true" aria-label="Collapse following month transactions">−</button>
+      </div>
+      <div class="current-month-transactions-body month-panel-body">
+        <ul class="month-transaction-list"></ul>
       </div>
     </section>
   </aside>
