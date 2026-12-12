@@ -47,6 +47,7 @@ docker compose logs -f
 
 - SQLite path in container: `/data/finance.db`
 - Docker volume: `finance-calendar-mobile-data`
+- The volume also holds `.settings.key`, which encrypts the SMTP password saved in the Admin Console. Keep the volume (or set `SETTINGS_ENCRYPTION_KEY`) so email sign-in keeps working across rebuilds.
 
 ## Rebuild After Updates
 
@@ -83,6 +84,10 @@ Then hard refresh your browser:
 
 ## Recent Updates
 
+- Email sign-in (one-time code / magic link) with SMTP configured in the Admin Console (optional `SMTP_*` and `BASE_URL` environment variables)
+- Registration with first name, last name and a verified email
+- Drag-and-drop account ordering
+- Previous / current / following month transaction panels
 - Account color customization: Assign colors to accounts for better organization
 - Payee & Description manager: Edit or delete saved payees and descriptions
 - Keyboard calculator input support

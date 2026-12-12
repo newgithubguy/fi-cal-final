@@ -5,6 +5,10 @@ Mobile-friendly version of the Finance Calendar app, based on the original proje
 Simple browser-based finance tracker with:
 - **Multi-account support** - Create separate calendars for different accounts
 - **Account color customization** - Assign custom colors to accounts for visual organization
+- **Drag-and-drop account ordering** - Reorder accounts by dragging them above or below each other
+- **Email sign-in** - Passwordless login with a one-time code or magic link; SMTP is configured in the Admin Console
+- **Registration with name and email** - New users provide first name, last name, and a verified email
+- **Previous / current / following month panels** - Three collapsible transaction lists on the right
 - **Linked transfers** - Transfer money between accounts (creates matching transactions)
 - Calendar view with daily totals and running balance
 - **Income vs Expenses graph** - Visualize financial trends over time
@@ -198,6 +202,7 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 ### Layout
 - The **Add Transaction** window is shown above the **Transactions** window below the calendar.
 - On smaller screens, these windows collapse into a single-column stacked layout.
+- The right side shows three collapsible panels with the **previous**, **current**, and **following** month's transactions. Click a row to jump to that date.
 
 ## Release Notes
 

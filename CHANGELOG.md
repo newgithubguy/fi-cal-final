@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-12 (v1.5.0)
+
+### Added
+- Added email sign-in with a one-time 6-digit code or magic link. Codes expire after 10 minutes, work once, lock after 5 wrong attempts, and requests are rate limited.
+- Added **SMTP provider** settings and a **Send test email** tool to the Admin Console. The SMTP password is stored encrypted. `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `BASE_URL` environment variables act as defaults.
+- Added first name, last name, and email to user accounts (`users.email`, `users.first_name`, `users.last_name` with automatic database migration).
+- Added a profile prompt that asks existing users to add their name and a code-verified email on their next login.
+- Added **Set name** and **Set email** actions and name display to the Admin Console user table.
+- Added drag-and-drop reordering of accounts in the accounts sidebar; dropping an account at the top makes it the primary account.
+- Added collapsible **Previous Month** and **Following Month** transaction panels above and below the current month panel on the right.
+- Added `nodemailer` dependency and `settings` / `login_codes` database tables.
+
+### Changed
+- New users now register with first name, last name, and email only (no password) and confirm with an emailed code. The first account on a new install still uses username and password and becomes the administrator.
+- The Admin Console Add user form now requires first name, last name, and email.
+- Email sign-in sessions never receive admin access; admins use the password-based admin login.
+- Removed the full-height right sidebar chrome; the month transaction panels now float on the page background.
+- The header now shows the user's full name when available.
+
+### Security
+- Magic links are built from the configured public site URL only, never from the request Host header.
+- Login codes and tokens are stored hashed; sign-in responses do not reveal whether an email has an account.
+
 ## 2026-04-30 (v1.4.0)
 
 ### Added

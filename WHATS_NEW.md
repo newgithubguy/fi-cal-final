@@ -1,6 +1,21 @@
 # What's New
 
-## Latest Updates (v1.4.0)
+## Latest Updates (v1.5.0)
+
+**Email Sign-in & Registration:**
+- Sign in with your email address using a 6-digit code or a one-click magic link.
+- New users register with just their first name, last name, and email — no password to remember. A code is emailed to confirm the address.
+- Existing users are asked to add their name and a verified email the next time they log in (you can choose "Remind me later").
+- Admins configure the email provider in the **Admin Console** under **SMTP provider**, and can send a test email to confirm it works. They can also set or change any user's name and email.
+
+**Accounts:**
+- Drag and drop accounts in the sidebar to reorder them. Dropping an account at the very top makes it the primary account.
+
+**Month Panels:**
+- The right side now shows three collapsible panels: **Previous**, **Current**, and **Following** month transactions. Click any row to jump to that date.
+- The old full-height right sidebar background is gone, leaving just the panels.
+
+## Previous Updates (v1.4.0)
 
 **Graph Improvements:**
 - A gold dashed **Today** line now appears on the Graph page, marking the current date on line and bar charts.

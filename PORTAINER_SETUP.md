@@ -29,7 +29,7 @@ services:
       context: https://github.com/newgithubguy/fi-cal-final.git#main
       dockerfile: Dockerfile
       args:
-        APP_VERSION: "1.3.10"
+        APP_VERSION: "1.5.0"
     container_name: finance-calendar-mobile
     ports:
       - "8081:3000"
@@ -40,7 +40,7 @@ services:
       - NODE_ENV=production
       - DB_PATH=/data/finance.db
       - SESSION_SECRET=change-this-to-random-secret-in-production
-      - APP_VERSION=1.3.10
+      - APP_VERSION=1.5.0
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/api/health', (r) => {if (r.statusCode !== 200) process.exit(1)})"]
@@ -67,8 +67,10 @@ volumes:
 3. If updates are still stale, enable a no-cache rebuild and redeploy.
 4. Hard refresh the browser.
 
-Recent UI updates include keyboard calculator input, highlighted-day sidebar transactions, and compact side-by-side workspace panels below the calendar.
+Recent updates (v1.5.0) include email sign-in (one-time code / magic link) with SMTP settings in the Admin Console, registration with first name, last name and email, drag-and-drop account ordering, and previous/current/following month transaction panels.
 
 ## Security Note
 
 Change `SESSION_SECRET` in the stack to a long random value before production use.
+
+If you use email sign-in, keep the `/data` volume: it holds the database and the `.settings.key` file that encrypts the saved SMTP password. SMTP can be configured in the Admin Console, or with optional `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, and `BASE_URL` environment variables. Rebuild the image without cache after updating so the new `nodemailer` dependency is installed.
