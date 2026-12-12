@@ -3144,6 +3144,43 @@ function renderAccounts() {
 
     li.onclick = () => switchAccount(account.id);
 
+    li.draggable = true;
+    li.dataset.accountId = account.id;
+    li.title = 'Drag to reorder';
+    li.addEventListener('dragstart', (e) => {
+      draggedAccountId = account.id;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', account.id);
+      li.classList.add('dragging');
+    });
+    li.addEventListener('dragend', () => {
+      draggedAccountId = null;
+      clearAccountDropIndicators();
+      li.classList.remove('dragging');
+    });
+    li.addEventListener('dragover', (e) => {
+      if (!draggedAccountId || draggedAccountId === account.id) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const placeAfter = isPointerInLowerHalf(e, li);
+      clearAccountDropIndicators();
+      li.classList.add(placeAfter ? 'drop-after' : 'drop-before');
+    });
+    li.addEventListener('dragleave', (e) => {
+      if (!li.contains(e.relatedTarget)) {
+        li.classList.remove('drop-before', 'drop-after');
+      }
+    });
+    li.addEventListener('drop', (e) => {
+      if (!draggedAccountId || draggedAccountId === account.id) return;
+      e.preventDefault();
+      const placeAfter = isPointerInLowerHalf(e, li);
+      const movedId = draggedAccountId;
+      draggedAccountId = null;
+      clearAccountDropIndicators();
+      moveAccount(movedId, account.id, placeAfter);
+    });
+
     accountsList.appendChild(li);
   });
 
@@ -3293,6 +3330,36 @@ function deleteAccount(accountId) {
   
   saveAccounts();
   render();
+}
+
+let draggedAccountId = null;
+
+function isPointerInLowerHalf(event, element) {
+  const rect = element.getBoundingClientRect();
+  return event.clientY > rect.top + rect.height / 2;
+}
+
+function clearAccountDropIndicators() {
+  if (!accountsList) return;
+  accountsList.querySelectorAll('.drop-before, .drop-after').forEach((el) => {
+    el.classList.remove('drop-before', 'drop-after');
+  });
+}
+
+function moveAccount(movedId, targetId, placeAfter) {
+  const moved = accounts.find(acc => acc.id === movedId);
+  if (!moved || movedId === targetId) return;
+
+  const remaining = accounts.filter(acc => acc.id !== movedId);
+  const targetIndex = remaining.findIndex(acc => acc.id === targetId);
+  if (targetIndex === -1) return;
+
+  remaining.splice(placeAfter ? targetIndex + 1 : targetIndex, 0, moved);
+  if (remaining.every((acc, i) => acc === accounts[i])) return;
+
+  accounts = remaining;
+  saveAccounts();
+  renderAccounts();
 }
 
 function setPrimaryAccount(accountId) {

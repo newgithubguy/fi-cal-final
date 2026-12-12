@@ -111,8 +111,18 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 - Click the **✎ (edit)** button to rename any account
 - Click the **🎨 (color)** button to change an account's color - choose from 10 preset colors or remove the color
 - Click the **⭐ (star)** button on non-primary accounts to make them the primary account (moves them to the top)
+- Drag an account above or below another account to reorder them (dropping it at the very top makes it the primary account)
 - Click the **×** button to delete accounts (only available for non-primary accounts)
 - The primary account (first account) is protected from deletion and cannot be switched with the "×" button
+
+### Email Sign-in (Code / Magic Link)
+- Open the **Admin Console** (`/admin`) and fill in **SMTP provider** (host, port, username, password, From address). Tick **Enable email sign-in**, save, then use **Send test email** to confirm it works.
+- Set **Public site URL** (for example `https://fical.example.com`) to include a one-click magic link in the email; leave it blank to email the 6-digit code only. The link is built only from this setting, never from the request's Host header.
+- The login page then shows **Sign in with email**. Codes expire after 10 minutes, work once, and are locked after 5 wrong attempts; requests are rate limited. The first email sign-in for an unknown address creates an account.
+- To link an existing user to an email address, use **Set email** in the admin user table (or the Email field when creating a user).
+- Email sign-in never grants admin access; admins sign in with the password-based admin login.
+- The SMTP password is stored encrypted in the database. The encryption key is generated in `.settings.key` next to the database file (keep it on the same volume), or set `SETTINGS_ENCRYPTION_KEY` yourself.
+- Optional environment variable defaults (used when nothing is saved in the admin console): `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `BASE_URL`.
 
 ### Payee & Description Management
 - Click the **📝 (notebook)** icon in the accounts header to manage saved payees and descriptions

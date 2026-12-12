@@ -7,6 +7,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT || '3000', 10);
@@ -168,6 +169,26 @@ function initializeDatabase() {
       }
     });
 
+    db.run(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT
+      )
+    `);
+
+    db.run(`
+      CREATE TABLE IF NOT EXISTS login_codes (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      )
+    `);
+
     // Create active account table (per user)
     db.run(`
       CREATE TABLE IF NOT EXISTS active_account (
@@ -205,6 +226,12 @@ async function migrateLegacySchema() {
     await dbRun('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
     console.log('Migration: added users.is_admin');
   }
+
+  if (!userColumnNames.has('email')) {
+    await dbRun('ALTER TABLE users ADD COLUMN email TEXT');
+    console.log('Migration: added users.email');
+  }
+  await dbRun('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email)');
 
   const adminCount = await dbGet('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1');
   if (!adminCount || adminCount.count === 0) {
@@ -594,12 +621,435 @@ app.get('/api/auth/status', (req, res) => {
   }
 });
 
+// Email sign-in (one-time code / magic link) and SMTP settings
+
+const CODE_TTL_MS = 10 * 60 * 1000;
+const MAX_CODE_ATTEMPTS = 5;
+const MAX_CODES_PER_EMAIL = 5;
+const RATE_WINDOW_MS = 15 * 60 * 1000;
+const SETTINGS_KEY_PATH = path.join(dataDir, '.settings.key');
+
+// Key used to encrypt the SMTP password and to hash one-time codes.
+// Set SETTINGS_ENCRYPTION_KEY to manage it yourself; otherwise one is generated next to the database.
+function loadSettingsKey() {
+  if (process.env.SETTINGS_ENCRYPTION_KEY) {
+    return crypto.createHash('sha256').update(process.env.SETTINGS_ENCRYPTION_KEY).digest();
+  }
+
+  try {
+    const existing = Buffer.from(fs.readFileSync(SETTINGS_KEY_PATH, 'utf8').trim(), 'hex');
+    if (existing.length === 32) {
+      return existing;
+    }
+  } catch {
+    // Fall through and create a new key.
+  }
+
+  const key = crypto.randomBytes(32);
+  fs.writeFileSync(SETTINGS_KEY_PATH, key.toString('hex'), { mode: 0o600 });
+  return key;
+}
+
+const SETTINGS_KEY = loadSettingsKey();
+
+function encryptSecret(plainText) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', SETTINGS_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString('base64')).join(':');
+}
+
+function decryptSecret(payload) {
+  const [iv, tag, encrypted] = String(payload).split(':').map((part) => Buffer.from(part, 'base64'));
+  const decipher = crypto.createDecipheriv('aes-256-gcm', SETTINGS_KEY, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+}
+
+function hashValue(value) {
+  return crypto.createHmac('sha256', SETTINGS_KEY).update(String(value)).digest('hex');
+}
+
+function safeEqualHex(a, b) {
+  const bufA = Buffer.from(String(a), 'hex');
+  const bufB = Buffer.from(String(b), 'hex');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+const rateBuckets = new Map();
+
+function allowRequest(bucket, key, max, windowMs = RATE_WINDOW_MS) {
+  const now = Date.now();
+  const mapKey = `${bucket}:${key}`;
+  const hits = (rateBuckets.get(mapKey) || []).filter((time) => now - time < windowMs);
+
+  if (rateBuckets.size > 5000) {
+    for (const [k, v] of rateBuckets) {
+      if (!v.some((time) => now - time < windowMs)) {
+        rateBuckets.delete(k);
+      }
+    }
+  }
+
+  if (hits.length >= max) {
+    rateBuckets.set(mapKey, hits);
+    return false;
+  }
+
+  hits.push(now);
+  rateBuckets.set(mapKey, hits);
+  return true;
+}
+
+function normalizeEmail(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function isValidEmail(value) {
+  return value.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(value);
+}
+
+function isValidFromAddress(value) {
+  const match = String(value).match(/<([^<>]+)>\s*$/);
+  return isValidEmail(normalizeEmail(match ? match[1] : value));
+}
+
+async function getSetting(key) {
+  const row = await dbGet('SELECT value FROM settings WHERE key = ?', [key]);
+  return row ? row.value : null;
+}
+
+async function setSetting(key, value) {
+  await dbRun(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [key, value]
+  );
+}
+
+async function readStoredSmtp() {
+  try {
+    const raw = await getSetting('smtp');
+    return raw ? JSON.parse(raw) : {};
+  } catch (error) {
+    console.error('Failed to read SMTP settings:', error);
+    return {};
+  }
+}
+
+// Settings saved in the admin console win; SMTP_* / BASE_URL environment variables are the fallback.
+async function getSmtpConfig() {
+  const stored = await readStoredSmtp();
+  const env = process.env;
+  const pick = (storedValue, envValue) => (storedValue !== undefined && storedValue !== null && storedValue !== ''
+    ? storedValue
+    : envValue);
+
+  let pass = env.SMTP_PASS || '';
+  if (stored.passEnc) {
+    try {
+      pass = decryptSecret(stored.passEnc);
+    } catch (error) {
+      console.error('Failed to decrypt stored SMTP password:', error.message);
+      pass = '';
+    }
+  }
+
+  return {
+    enabled: stored.enabled !== undefined ? Boolean(stored.enabled) : Boolean(env.SMTP_HOST),
+    host: String(pick(stored.host, env.SMTP_HOST) || ''),
+    port: Number.parseInt(pick(stored.port, env.SMTP_PORT), 10) || 587,
+    secure: stored.secure !== undefined ? Boolean(stored.secure) : env.SMTP_SECURE === 'true',
+    user: String(pick(stored.user, env.SMTP_USER) || ''),
+    pass,
+    from: String(pick(stored.from, env.SMTP_FROM) || ''),
+    baseUrl: String(pick(stored.baseUrl, env.BASE_URL) || '').replace(/\/+$/, '')
+  };
+}
+
+function isEmailLoginAvailable(config) {
+  return Boolean(config.enabled && config.host && config.from);
+}
+
+async function sendEmail(config, message) {
+  const transport = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    auth: config.user ? { user: config.user, pass: config.pass } : undefined,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
+  });
+
+  try {
+    await transport.sendMail({ from: config.from, ...message });
+  } finally {
+    transport.close();
+  }
+}
+
+app.get('/api/auth/config', async (req, res) => {
+  try {
+    res.json({ emailLoginEnabled: isEmailLoginAvailable(await getSmtpConfig()) });
+  } catch (error) {
+    console.error('Auth config error:', error);
+    res.json({ emailLoginEnabled: false });
+  }
+});
+
+app.post('/api/auth/email/request-code', async (req, res) => {
+  try {
+    const config = await getSmtpConfig();
+    if (!isEmailLoginAvailable(config)) {
+      return res.status(503).json({ error: 'Email sign-in is not enabled' });
+    }
+
+    if (!allowRequest('request-code', req.ip, 20)) {
+      return res.status(429).json({ error: 'Too many requests. Please try again later.' });
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    if (!isValidEmail(email)) {
+      return res.status(400).json({ error: 'Enter a valid email address' });
+    }
+
+    // Every address gets the same response, so this cannot be used to discover registered emails.
+    const now = Date.now();
+    const recent = await dbGet(
+      'SELECT COUNT(*) AS count FROM login_codes WHERE email = ? AND created_at > ?',
+      [email, now - RATE_WINDOW_MS]
+    );
+    if (recent && recent.count >= MAX_CODES_PER_EMAIL) {
+      return res.json({ success: true });
+    }
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const token = crypto.randomBytes(32).toString('hex');
+
+    await dbRun('UPDATE login_codes SET used = 1 WHERE email = ? AND used = 0', [email]);
+    await dbRun(
+      'INSERT INTO login_codes (id, email, code_hash, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [generateUuid(), email, hashValue(code), hashValue(token), now + CODE_TTL_MS, now]
+    );
+
+    // The link only uses the configured base URL, never the request's Host header.
+    const link = config.baseUrl ? `${config.baseUrl}/login.html?token=${token}` : null;
+    const minutes = CODE_TTL_MS / 60000;
+    const text = [
+      `Your Fi-Cal sign-in code is: ${code}`,
+      link ? `\nOr sign in directly with this link:\n${link}` : '',
+      `\nThis code expires in ${minutes} minutes and can be used once.`,
+      'If you did not request it, you can ignore this email.'
+    ].join('\n');
+    const html = `
+      <p>Your Fi-Cal sign-in code is:</p>
+      <p style="font-size:28px;font-weight:bold;letter-spacing:4px">${code}</p>
+      ${link ? `<p><a href="${link}">Sign in to Fi-Cal</a></p>` : ''}
+      <p>This code expires in ${minutes} minutes and can be used once. If you did not request it, you can ignore this email.</p>`;
+
+    try {
+      await sendEmail(config, { to: email, subject: `Your Fi-Cal sign-in code: ${code}`, text, html });
+    } catch (error) {
+      console.error('Failed to send sign-in email:', error.message);
+      return res.status(502).json({ error: 'Could not send the email. Please try again later.' });
+    }
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Request code error:', error);
+    res.status(500).json({ error: 'Could not send a sign-in code' });
+  }
+});
+
+async function completeEmailLogin(req, res, loginCode) {
+  const claimed = await dbRun('UPDATE login_codes SET used = 1 WHERE id = ? AND used = 0', [loginCode.id]);
+  if (!claimed.changes) {
+    return res.status(401).json({ error: 'Invalid or expired code' });
+  }
+
+  let user = await dbGet('SELECT * FROM users WHERE email = ?', [loginCode.email]);
+  if (!user) {
+    const usernameTaken = await dbGet('SELECT id FROM users WHERE username = ?', [loginCode.email]);
+    if (usernameTaken) {
+      return res.status(409).json({ error: 'An account with this name already exists. Ask an admin to link your email.' });
+    }
+
+    const userId = generateUuid();
+    const unusablePasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
+    await dbRun(
+      'INSERT INTO users (id, username, email, password_hash, is_admin) VALUES (?, ?, ?, ?, 0)',
+      [userId, loginCode.email, loginCode.email, unusablePasswordHash]
+    );
+    user = { id: userId, username: loginCode.email };
+  }
+
+  // Email sign-in never grants admin access; admins must use the password-based admin login.
+  req.session.userId = user.id;
+  req.session.username = user.username;
+  req.session.isAdmin = false;
+
+  res.json({ success: true, username: user.username, isAdmin: false });
+}
+
+app.post('/api/auth/email/verify-code', async (req, res) => {
+  try {
+    if (!allowRequest('verify', req.ip, 30)) {
+      return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    const code = String(req.body?.code || '').replace(/\s+/g, '');
+    if (!isValidEmail(email) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Enter the 6-digit code from your email' });
+    }
+
+    const loginCode = await dbGet(
+      'SELECT * FROM login_codes WHERE email = ? AND used = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 1',
+      [email, Date.now()]
+    );
+
+    if (!loginCode || loginCode.attempts >= MAX_CODE_ATTEMPTS) {
+      return res.status(401).json({ error: 'Invalid or expired code' });
+    }
+
+    if (!safeEqualHex(hashValue(code), loginCode.code_hash)) {
+      await dbRun('UPDATE login_codes SET attempts = attempts + 1 WHERE id = ?', [loginCode.id]);
+      return res.status(401).json({ error: 'Invalid or expired code' });
+    }
+
+    await completeEmailLogin(req, res, loginCode);
+  } catch (error) {
+    console.error('Verify code error:', error);
+    res.status(500).json({ error: 'Sign-in failed' });
+  }
+});
+
+app.post('/api/auth/email/verify-link', async (req, res) => {
+  try {
+    if (!allowRequest('verify', req.ip, 30)) {
+      return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+    }
+
+    const token = String(req.body?.token || '');
+    if (!/^[0-9a-f]{64}$/.test(token)) {
+      return res.status(401).json({ error: 'Invalid or expired link' });
+    }
+
+    const loginCode = await dbGet(
+      'SELECT * FROM login_codes WHERE token_hash = ? AND used = 0 AND expires_at > ?',
+      [hashValue(token), Date.now()]
+    );
+
+    if (!loginCode) {
+      return res.status(401).json({ error: 'Invalid or expired link' });
+    }
+
+    await completeEmailLogin(req, res, loginCode);
+  } catch (error) {
+    console.error('Verify link error:', error);
+    res.status(500).json({ error: 'Sign-in failed' });
+  }
+});
+
+app.get('/api/admin/smtp', requireAdmin, async (req, res) => {
+  try {
+    const config = await getSmtpConfig();
+    res.json({
+      enabled: config.enabled,
+      host: config.host,
+      port: config.port,
+      secure: config.secure,
+      user: config.user,
+      hasPassword: Boolean(config.pass),
+      from: config.from,
+      baseUrl: config.baseUrl
+    });
+  } catch (error) {
+    console.error('Load SMTP settings error:', error);
+    res.status(500).json({ error: 'Failed to load SMTP settings' });
+  }
+});
+
+app.put('/api/admin/smtp', requireAdmin, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const enabled = Boolean(body.enabled);
+    const host = String(body.host || '').trim();
+    const port = Number.parseInt(body.port, 10);
+    const secure = Boolean(body.secure);
+    const user = String(body.user || '').trim();
+    const from = String(body.from || '').trim();
+    const baseUrl = String(body.baseUrl || '').trim().replace(/\/+$/, '');
+
+    if (host.length > 255 || /[\s/]/.test(host)) {
+      return res.status(400).json({ error: 'Enter a valid SMTP host name' });
+    }
+
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return res.status(400).json({ error: 'Port must be between 1 and 65535' });
+    }
+
+    if (from && !isValidFromAddress(from)) {
+      return res.status(400).json({ error: 'From address must be an email like "Fi-Cal <no-reply@example.com>"' });
+    }
+
+    if (baseUrl && !/^https?:\/\/[^\s/]+(\/\S*)?$/i.test(baseUrl)) {
+      return res.status(400).json({ error: 'Base URL must start with http:// or https://' });
+    }
+
+    if (enabled && (!host || !from)) {
+      return res.status(400).json({ error: 'Host and From address are required to enable email sign-in' });
+    }
+
+    const stored = await readStoredSmtp();
+    const next = { enabled, host, port, secure, user, from, baseUrl, passEnc: stored.passEnc };
+
+    if (body.clearPassword) {
+      delete next.passEnc;
+    } else if (typeof body.password === 'string' && body.password !== '') {
+      next.passEnc = encryptSecret(body.password);
+    }
+
+    await setSetting('smtp', JSON.stringify(next));
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Save SMTP settings error:', error);
+    res.status(500).json({ error: 'Failed to save SMTP settings' });
+  }
+});
+
+app.post('/api/admin/smtp/test', requireAdmin, async (req, res) => {
+  try {
+    const to = normalizeEmail(req.body?.to);
+    if (!isValidEmail(to)) {
+      return res.status(400).json({ error: 'Enter a valid recipient email address' });
+    }
+
+    const config = await getSmtpConfig();
+    if (!config.host || !config.from) {
+      return res.status(400).json({ error: 'Save a host and From address first' });
+    }
+
+    await sendEmail(config, {
+      to,
+      subject: 'Fi-Cal SMTP test',
+      text: 'This is a test email from Fi-Cal. Your SMTP settings work.'
+    });
+
+    res.json({ success: true });
+  } catch (error) {
+    console.error('SMTP test error:', error.message);
+    res.status(502).json({ error: `Could not send test email: ${error.message}` });
+  }
+});
+
 app.get('/api/admin/users', requireAdmin, async (req, res) => {
   try {
     const users = await dbAll(
       `SELECT
         u.id,
         u.username,
+        u.email,
         u.is_admin,
         u.created_at,
         COUNT(DISTINCT a.id) AS account_count,
@@ -607,7 +1057,7 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
       FROM users u
       LEFT JOIN accounts a ON a.user_id = u.id
       LEFT JOIN transactions t ON t.account_id = a.id
-      GROUP BY u.id, u.username, u.is_admin, u.created_at
+      GROUP BY u.id, u.username, u.email, u.is_admin, u.created_at
       ORDER BY u.created_at ASC, u.username ASC`
     );
 
@@ -615,6 +1065,7 @@ app.get('/api/admin/users', requireAdmin, async (req, res) => {
       users: users.map((user) => ({
         id: user.id,
         username: user.username,
+        email: user.email || '',
         isAdmin: Boolean(user.is_admin),
         createdAt: user.created_at,
         accountCount: user.account_count || 0,
@@ -647,13 +1098,24 @@ app.post('/api/admin/users', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'Username already exists' });
     }
 
+    const email = normalizeEmail(req.body?.email);
+    if (email) {
+      if (!isValidEmail(email)) {
+        return res.status(400).json({ error: 'Enter a valid email address' });
+      }
+
+      if (await dbGet('SELECT id FROM users WHERE email = ?', [email])) {
+        return res.status(400).json({ error: 'Email is already linked to another user' });
+      }
+    }
+
     const userId = generateUuid();
     const passwordHash = await bcrypt.hash(password, 10);
     const adminFlag = isAdmin ? 1 : 0;
 
     await dbRun(
-      'INSERT INTO users (id, username, password_hash, is_admin) VALUES (?, ?, ?, ?)',
-      [userId, username.trim(), passwordHash, adminFlag]
+      'INSERT INTO users (id, username, email, password_hash, is_admin) VALUES (?, ?, ?, ?, ?)',
+      [userId, username.trim(), email || null, passwordHash, adminFlag]
     );
 
     res.status(201).json({ success: true, id: userId });
@@ -697,6 +1159,22 @@ app.patch('/api/admin/users/:userId', requireAdmin, async (req, res) => {
 
       const passwordHash = await bcrypt.hash(password, 10);
       await dbRun('UPDATE users SET password_hash = ? WHERE id = ?', [passwordHash, userId]);
+    }
+
+    if (Object.prototype.hasOwnProperty.call(req.body || {}, 'email')) {
+      const email = normalizeEmail(req.body.email);
+      if (email) {
+        if (!isValidEmail(email)) {
+          return res.status(400).json({ error: 'Enter a valid email address' });
+        }
+
+        const emailOwner = await dbGet('SELECT id FROM users WHERE email = ? AND id != ?', [email, userId]);
+        if (emailOwner) {
+          return res.status(400).json({ error: 'Email is already linked to another user' });
+        }
+      }
+
+      await dbRun('UPDATE users SET email = ? WHERE id = ?', [email || null, userId]);
     }
 
     res.json({ success: true });

@@ -40,6 +40,10 @@
             Temporary password
             <input id="newPassword" type="password" minlength="4" required autocomplete="new-password" />
           </label>
+          <label>
+            Email (optional, for email sign-in)
+            <input id="newEmail" type="email" maxlength="254" autocomplete="off" />
+          </label>
           <label class="admin-checkbox-row">
             <input id="newIsAdmin" type="checkbox" />
             <span>Grant admin access</span>
@@ -77,6 +81,83 @@
             </tbody>
           </table>
         </div>
+      </section>
+    </section>
+
+    <section class="card admin-layout">
+      <section class="admin-panel">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Email Sign-in</p>
+            <h2>SMTP provider</h2>
+          </div>
+        </div>
+
+        <form id="smtpForm" class="admin-form">
+          <label class="admin-checkbox-row">
+            <input id="smtpEnabled" type="checkbox" />
+            <span>Enable email sign-in (code / magic link)</span>
+          </label>
+          <label>
+            SMTP host
+            <input id="smtpHost" type="text" maxlength="255" placeholder="smtp.example.com" autocomplete="off" />
+          </label>
+          <label>
+            Port
+            <input id="smtpPort" type="number" min="1" max="65535" value="587" />
+          </label>
+          <label class="admin-checkbox-row">
+            <input id="smtpSecure" type="checkbox" />
+            <span>Use TLS from the start (usually port 465)</span>
+          </label>
+          <label>
+            Username
+            <input id="smtpUser" type="text" maxlength="255" autocomplete="off" />
+          </label>
+          <label>
+            Password
+            <input id="smtpPassword" type="password" maxlength="255" autocomplete="new-password" />
+            <span id="smtpPasswordHint" class="admin-user-meta"></span>
+          </label>
+          <label class="admin-checkbox-row" id="smtpClearPasswordRow" hidden>
+            <input id="smtpClearPassword" type="checkbox" />
+            <span>Remove the saved password</span>
+          </label>
+          <label>
+            From address
+            <input id="smtpFrom" type="text" maxlength="254" placeholder="Fi-Cal &lt;no-reply@example.com&gt;" autocomplete="off" />
+          </label>
+          <label>
+            Public site URL (for magic links)
+            <input id="smtpBaseUrl" type="text" maxlength="255" placeholder="https://fical.example.com" autocomplete="off" />
+            <span class="admin-user-meta">Leave blank to email the code only.</span>
+          </label>
+          <button type="submit" class="graph-link admin-submit-btn">Save SMTP settings</button>
+        </form>
+      </section>
+
+      <section class="admin-panel admin-panel-wide">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Check it works</p>
+            <h2>Send a test email</h2>
+          </div>
+        </div>
+
+        <p id="smtpMessage" class="admin-message" aria-live="polite"></p>
+
+        <form id="smtpTestForm" class="admin-form">
+          <label>
+            Send test to
+            <input id="smtpTestTo" type="email" maxlength="254" required autocomplete="off" />
+          </label>
+          <button type="submit" class="back-link admin-submit-btn">Send test email</button>
+        </form>
+
+        <p class="admin-user-meta">
+          Save your settings first; the test uses the saved values. The SMTP password is stored encrypted and is never shown again.
+          Anyone can sign in with an email address (a new account is created on first sign-in), but email sign-in never grants admin access: admins use the password-based admin login.
+        </p>
       </section>
     </section>
   </main>

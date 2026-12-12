@@ -4,6 +4,24 @@ const createUserForm = document.getElementById("createUserForm");
 const newUsernameInput = document.getElementById("newUsername");
 const newPasswordInput = document.getElementById("newPassword");
 const newIsAdminInput = document.getElementById("newIsAdmin");
+const newEmailInput = document.getElementById("newEmail");
+const smtpForm = document.getElementById("smtpForm");
+const smtpTestForm = document.getElementById("smtpTestForm");
+const smtpMessage = document.getElementById("smtpMessage");
+const smtpFields = {
+  enabled: document.getElementById("smtpEnabled"),
+  host: document.getElementById("smtpHost"),
+  port: document.getElementById("smtpPort"),
+  secure: document.getElementById("smtpSecure"),
+  user: document.getElementById("smtpUser"),
+  password: document.getElementById("smtpPassword"),
+  clearPassword: document.getElementById("smtpClearPassword"),
+  from: document.getElementById("smtpFrom"),
+  baseUrl: document.getElementById("smtpBaseUrl")
+};
+const smtpPasswordHint = document.getElementById("smtpPasswordHint");
+const smtpClearPasswordRow = document.getElementById("smtpClearPasswordRow");
+const smtpTestToInput = document.getElementById("smtpTestTo");
 const usersTableBody = document.getElementById("usersTableBody");
 const adminMessage = document.getElementById("adminMessage");
 const refreshUsersBtn = document.getElementById("refreshUsersBtn");
@@ -12,6 +30,11 @@ const adminUsernameDisplay = document.getElementById("adminUsernameDisplay");
 function setMessage(message, type = "info") {
   adminMessage.textContent = message;
   adminMessage.dataset.type = type;
+}
+
+function setSmtpMessage(message, type = "info") {
+  smtpMessage.textContent = message;
+  smtpMessage.dataset.type = type;
 }
 
 function formatCreatedAt(value) {
@@ -35,6 +58,13 @@ function buildUserRow(user) {
   userName.className = "admin-user-name";
   userName.textContent = user.username;
   userCell.appendChild(userName);
+
+  if (user.email) {
+    const emailMeta = document.createElement("div");
+    emailMeta.className = "admin-user-meta";
+    emailMeta.textContent = user.email;
+    userCell.appendChild(emailMeta);
+  }
 
   if (user.isCurrentUser) {
     const currentSessionMeta = document.createElement("div");
@@ -82,6 +112,16 @@ function buildUserRow(user) {
   resetButton.dataset.username = user.username;
   resetButton.textContent = "Reset password";
   actionsWrap.appendChild(resetButton);
+
+  const emailButton = document.createElement("button");
+  emailButton.type = "button";
+  emailButton.className = "back-link admin-action-btn";
+  emailButton.dataset.action = "set-email";
+  emailButton.dataset.userId = user.id;
+  emailButton.dataset.username = user.username;
+  emailButton.dataset.email = user.email || "";
+  emailButton.textContent = user.email ? "Change email" : "Set email";
+  actionsWrap.appendChild(emailButton);
 
   const deleteButton = document.createElement("button");
   deleteButton.type = "button";
@@ -178,6 +218,7 @@ createUserForm.addEventListener("submit", async (event) => {
   const username = newUsernameInput.value.trim();
   const password = newPasswordInput.value;
   const isAdmin = newIsAdminInput.checked;
+  const email = newEmailInput.value.trim();
 
   if (!username || !password) {
     setMessage("Username and password are required.", "error");
@@ -187,7 +228,7 @@ createUserForm.addEventListener("submit", async (event) => {
   try {
     await apiRequest("/admin/users", {
       method: "POST",
-      body: JSON.stringify({ username, password, isAdmin })
+      body: JSON.stringify({ username, password, isAdmin, email })
     });
 
     createUserForm.reset();
@@ -218,6 +259,27 @@ usersTableBody.addEventListener("click", async (event) => {
     return;
   }
 
+  if (action === "set-email") {
+    const nextEmail = window.prompt(
+      `Email for ${username} (used for email sign-in). Leave blank to remove:`,
+      target.dataset.email || ""
+    );
+    if (nextEmail === null) {
+      return;
+    }
+
+    try {
+      await apiRequest(`/admin/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ email: nextEmail.trim() })
+      });
+      setMessage(`Email updated for ${username}.`, "success");
+      await loadUsers();
+    } catch (error) {
+      setMessage(error.message, "error");
+    }
+    return;
+  }
   if (action === "reset-password") {
     const nextPassword = window.prompt(`Enter a new password for ${username}:`);
     if (nextPassword === null) {
@@ -292,6 +354,68 @@ usersTableBody.addEventListener("change", async (event) => {
   }
 });
 
+async function loadSmtpSettings() {
+  try {
+    const settings = await apiRequest("/admin/smtp");
+    smtpFields.enabled.checked = Boolean(settings.enabled);
+    smtpFields.host.value = settings.host || "";
+    smtpFields.port.value = settings.port || 587;
+    smtpFields.secure.checked = Boolean(settings.secure);
+    smtpFields.user.value = settings.user || "";
+    smtpFields.password.value = "";
+    smtpFields.clearPassword.checked = false;
+    smtpFields.from.value = settings.from || "";
+    smtpFields.baseUrl.value = settings.baseUrl || "";
+    smtpClearPasswordRow.hidden = !settings.hasPassword;
+    smtpPasswordHint.textContent = settings.hasPassword
+      ? "A password is saved. Leave blank to keep it."
+      : "No password saved.";
+  } catch (error) {
+    setSmtpMessage(error.message, "error");
+  }
+}
+
+smtpForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  setSmtpMessage("Saving...");
+
+  try {
+    await apiRequest("/admin/smtp", {
+      method: "PUT",
+      body: JSON.stringify({
+        enabled: smtpFields.enabled.checked,
+        host: smtpFields.host.value.trim(),
+        port: smtpFields.port.value,
+        secure: smtpFields.secure.checked,
+        user: smtpFields.user.value.trim(),
+        password: smtpFields.password.value,
+        clearPassword: smtpFields.clearPassword.checked,
+        from: smtpFields.from.value.trim(),
+        baseUrl: smtpFields.baseUrl.value.trim()
+      })
+    });
+    setSmtpMessage("SMTP settings saved.", "success");
+    await loadSmtpSettings();
+  } catch (error) {
+    setSmtpMessage(error.message, "error");
+  }
+});
+
+smtpTestForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  setSmtpMessage("Sending test email...");
+
+  try {
+    await apiRequest("/admin/smtp/test", {
+      method: "POST",
+      body: JSON.stringify({ to: smtpTestToInput.value.trim() })
+    });
+    setSmtpMessage("Test email sent. Check the inbox.", "success");
+  } catch (error) {
+    setSmtpMessage(error.message, "error");
+  }
+});
+
 async function initializeAdminConsole() {
   const allowed = await checkAdminAccess();
   if (!allowed) {
@@ -299,7 +423,7 @@ async function initializeAdminConsole() {
   }
 
   setMessage("Loading users...");
-  await loadUsers();
+  await Promise.all([loadUsers(), loadSmtpSettings()]);
   setMessage("Admin console ready.", "success");
 }
 

@@ -137,6 +137,34 @@
     .is-hidden {
       display: none;
     }
+    .info-message {
+      padding: 0.75rem;
+      background: #e8f3ee;
+      color: #1f5a43;
+      border-radius: 4px;
+      font-size: 0.9rem;
+      margin-bottom: 1rem;
+    }
+    .email-divider {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin: 1.25rem 0 1rem;
+      color: #5a6f67;
+      font-size: 0.85rem;
+    }
+    .email-divider::before,
+    .email-divider::after {
+      content: "";
+      flex: 1;
+      border-top: 1px solid #d9c7a4;
+    }
+    .email-section .login-form {
+      margin-top: 1rem;
+    }
+    .email-section .btn-secondary {
+      width: 100%;
+    }
 
     @media (max-width: 600px) {
       .login-container {
@@ -165,6 +193,7 @@
     </div>
     
     <div id="errorMessage" class="error-message is-hidden"></div>
+    <div id="infoMessage" class="info-message is-hidden"></div>
     
     <form id="authForm" class="login-form">
       <div class="form-group">
@@ -185,6 +214,28 @@
       <span id="toggleText">Don't have an account?</span>
       <a id="toggleLink">Register</a>
     </div>
+
+    <div id="emailSection" class="email-section is-hidden">
+      <div class="email-divider"><span>or</span></div>
+      <button type="button" class="btn-secondary" id="emailToggleBtn">Sign in with email</button>
+
+      <form id="emailRequestForm" class="login-form is-hidden">
+        <div class="form-group">
+          <label for="emailInput">Email address</label>
+          <input type="email" id="emailInput" name="email" required autocomplete="email" maxlength="254" />
+        </div>
+        <button type="submit" class="btn-primary" id="sendCodeBtn">Email me a sign-in code</button>
+      </form>
+
+      <form id="emailCodeForm" class="login-form is-hidden">
+        <div class="form-group">
+          <label for="codeInput">6-digit code</label>
+          <input type="text" id="codeInput" name="code" required inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" autocomplete="one-time-code" />
+        </div>
+        <button type="submit" class="btn-primary" id="verifyCodeBtn">Verify and sign in</button>
+        <button type="button" class="btn-secondary" id="changeEmailBtn">Use a different email</button>
+      </form>
+    </div>
   </div>
 
   <script>
@@ -197,6 +248,7 @@
     const toggleText = document.getElementById('toggleText');
     const toggleLink = document.getElementById('toggleLink');
     const errorMessage = document.getElementById('errorMessage');
+    const infoMessage = document.getElementById('infoMessage');
     const adminModeHint = document.getElementById('adminModeHint');
     const adminLoginBtn = document.getElementById('adminLoginBtn');
 
@@ -313,13 +365,154 @@
     });
     
     function showError(message) {
+      infoMessage.classList.add('is-hidden');
       errorMessage.textContent = message;
       errorMessage.classList.remove('is-hidden');
+    }
+
+    function showInfo(message) {
+      errorMessage.classList.add('is-hidden');
+      infoMessage.textContent = message;
+      infoMessage.classList.remove('is-hidden');
     }
     
     function hideError() {
       errorMessage.classList.add('is-hidden');
     }
+
+    // Email sign-in (one-time code or magic link)
+    const emailSection = document.getElementById('emailSection');
+    const emailToggleBtn = document.getElementById('emailToggleBtn');
+    const emailRequestForm = document.getElementById('emailRequestForm');
+    const emailCodeForm = document.getElementById('emailCodeForm');
+    const emailInput = document.getElementById('emailInput');
+    const codeInput = document.getElementById('codeInput');
+    const sendCodeBtn = document.getElementById('sendCodeBtn');
+    const verifyCodeBtn = document.getElementById('verifyCodeBtn');
+    const changeEmailBtn = document.getElementById('changeEmailBtn');
+
+    async function postJson(endpoint, body) {
+      const response = await fetch(`${API_BASE_URL}${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        credentials: 'include'
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      return { ok: response.ok && data.success, data };
+    }
+
+    async function initEmailLogin() {
+      if (forceAdminMode) {
+        return;
+      }
+
+      try {
+        const response = await fetch(`${API_BASE_URL}/auth/config`, { credentials: 'include' });
+        const config = await response.json();
+        if (config.emailLoginEnabled) {
+          emailSection.classList.remove('is-hidden');
+        }
+      } catch (error) {
+        console.error('Auth config failed:', error);
+      }
+    }
+
+    emailToggleBtn.addEventListener('click', () => {
+      const opening = emailRequestForm.classList.contains('is-hidden') && emailCodeForm.classList.contains('is-hidden');
+      emailRequestForm.classList.toggle('is-hidden', !opening);
+      emailCodeForm.classList.add('is-hidden');
+      hideError();
+      if (opening) {
+        emailInput.focus();
+      }
+    });
+
+    emailRequestForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      sendCodeBtn.disabled = true;
+      hideError();
+
+      try {
+        const { ok, data } = await postJson('/auth/email/request-code', { email: emailInput.value.trim() });
+        if (ok) {
+          emailRequestForm.classList.add('is-hidden');
+          emailCodeForm.classList.remove('is-hidden');
+          codeInput.value = '';
+          codeInput.focus();
+          showInfo('If that address can sign in, a code is on its way. Enter it below or use the link in the email.');
+        } else {
+          showError(data.error || 'Could not send a code');
+        }
+      } catch (error) {
+        console.error('Request code error:', error);
+        showError('Connection error. Please try again.');
+      }
+
+      sendCodeBtn.disabled = false;
+    });
+
+    emailCodeForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      verifyCodeBtn.disabled = true;
+      hideError();
+
+      try {
+        const { ok, data } = await postJson('/auth/email/verify-code', {
+          email: emailInput.value.trim(),
+          code: codeInput.value
+        });
+        if (ok) {
+          window.location.href = '/index.html';
+          return;
+        }
+        showError(data.error || 'Invalid or expired code');
+      } catch (error) {
+        console.error('Verify code error:', error);
+        showError('Connection error. Please try again.');
+      }
+
+      verifyCodeBtn.disabled = false;
+    });
+
+    changeEmailBtn.addEventListener('click', () => {
+      emailCodeForm.classList.add('is-hidden');
+      emailRequestForm.classList.remove('is-hidden');
+      infoMessage.classList.add('is-hidden');
+      emailInput.focus();
+    });
+
+    // The magic link opens this page; the token is exchanged by script so mail scanners that only
+    // fetch the URL cannot use up the one-time link.
+    async function redeemMagicLink() {
+      const token = searchParams.get('token');
+      if (!token || forceAdminMode) {
+        return;
+      }
+
+      window.history.replaceState({}, '', window.location.pathname);
+      showInfo('Signing you in...');
+
+      try {
+        const { ok, data } = await postJson('/auth/email/verify-link', { token });
+        if (ok) {
+          window.location.href = '/index.html';
+          return;
+        }
+        showError(data.error || 'This sign-in link is invalid or has expired.');
+      } catch (error) {
+        console.error('Magic link error:', error);
+        showError('Connection error. Please try again.');
+      }
+    }
+
+    initEmailLogin();
+    redeemMagicLink();
   </script>
 </body>
 </html>
