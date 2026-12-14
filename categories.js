@@ -37,6 +37,10 @@ const DEFAULT_INCOME_COLORS = [
   '#eab308', '#f59e0b', '#f97316', '#ef4444', '#ec4899'
 ];
 
+function themeColor(name, fallback) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
 function normalizeColor(value) {
   if (typeof value !== 'string') {
     return null;
@@ -448,7 +452,7 @@ function updateCharts() {
           data: expenseData,
           backgroundColor: expenseColors,
           borderWidth: 2,
-          borderColor: '#fff'
+          borderColor: themeColor('--card', '#f8f4e8')
         }]
       },
       options: {
@@ -460,8 +464,9 @@ function updateCharts() {
             labels: {
               boxWidth: 12,
               padding: 10,
+              color: themeColor('--text', '#183038'),
               font: {
-                size: 11
+                size: 12
               }
             }
           },
@@ -501,7 +506,7 @@ function updateCharts() {
           data: incomeData,
           backgroundColor: incomeColors,
           borderWidth: 2,
-          borderColor: '#fff'
+          borderColor: themeColor('--card', '#f8f4e8')
         }]
       },
       options: {
@@ -513,8 +518,9 @@ function updateCharts() {
             labels: {
               boxWidth: 12,
               padding: 10,
+              color: themeColor('--text', '#183038'),
               font: {
-                size: 11
+                size: 12
               }
             }
           },
@@ -751,12 +757,17 @@ monthSelect.addEventListener('change', updateCharts);
 if (refreshDataBtn) {
   refreshDataBtn.addEventListener('click', async () => {
     refreshDataBtn.disabled = true;
-    refreshDataBtn.textContent = '🔄 Refreshing...';
+    refreshDataBtn.replaceChildren(FiCalUI.icon('refresh'), 'Refreshing...');
     await initialize();
     refreshDataBtn.disabled = false;
-    refreshDataBtn.textContent = '🔄 Refresh';
+    refreshDataBtn.replaceChildren(FiCalUI.icon('refresh'), 'Refresh');
   });
 }
+
+// Charts take their colors from the theme, so redraw them when it changes.
+window.addEventListener('fical-themechange', () => {
+  updateCharts();
+});
 
 // Initialize
 async function initialize() {

@@ -12,6 +12,8 @@ Simple browser-based finance tracker with:
 - **Email alerts (opt-in)** - Each user can turn on negative balance warnings and upcoming bill reminders from their Profile page
 - **Monthly budgets** - Set spending limits per category on the Categories page with progress bars
 - **Profile page** - Edit your name, verify a new email, manage alerts, export all your data, or delete your account
+- **Light and dark themes** - Toggle on every page; follows your system setting until you choose and remembers your choice
+- **Collapsible sidebar panels** - Recent Transactions, Highlighted Day, Notes and Calculator each open and close independently and remember their state
 - **Safer saving & persistent sessions** - Conflict-aware saves and sign-in that survives restarts
 - **Database backups** - Automatic daily backups plus on-demand backup and download for administrators
 - **Linked transfers** - Transfer money between accounts (creates matching transactions)

@@ -6,17 +6,25 @@
   <title>Login - Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.6.0" />
+  <link rel="stylesheet" href="styles.css?v=1.7.0" />
+  <script src="ui.js?v=1.7.0"></script>
   <style>
     body {
       background:
         radial-gradient(circle at top right, rgba(255, 255, 255, 0.16), transparent 30%),
         radial-gradient(circle at bottom left, rgba(255, 255, 255, 0.1), transparent 28%),
-        linear-gradient(145deg, #123f50, #3d876b);
-      color: #183038;
+        linear-gradient(145deg, var(--login-from), var(--login-to));
+      color: var(--text);
       justify-content: center;
       align-items: flex-start;
       padding: 24px 12px;
+    }
+
+    .login-theme-toggle {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 10;
     }
 
     .login-container {
@@ -24,10 +32,10 @@
       width: 100%;
       margin: 56px auto 0;
       padding: 2rem;
-      background: #f8f4e8;
-      border: 1px solid #d9c7a4;
+      background: var(--card);
+      border: 1px solid var(--border);
       border-radius: 12px;
-      box-shadow: 0 18px 34px rgba(11, 29, 37, 0.22);
+      box-shadow: 0 18px 34px var(--shadow);
     }
     .login-header {
       text-align: center;
@@ -43,12 +51,12 @@
     }
     .login-header h1 {
       margin: 0 0 0.5rem 0;
-      color: #183038;
+      color: var(--text);
     }
     .login-header p {
       margin: 0;
-      color: #5a6f67;
-      font-size: 0.9rem;
+      color: var(--muted);
+      font-size: var(--text-sm);
     }
     .login-form {
       display: flex;
@@ -62,76 +70,79 @@
     }
     .form-group label {
       font-weight: 500;
-      color: #183038;
+      color: var(--text);
     }
     .form-group input {
       padding: 0.75rem;
-      border: 1px solid #d9c7a4;
+      border: 1px solid var(--border);
       border-radius: 4px;
       font-size: 1rem;
-      background: #fff;
-      color: #183038;
+      background: var(--surface);
+      color: var(--text);
     }
     .form-group input:focus {
       outline: none;
-      border-color: #dea94a;
-      box-shadow: 0 0 0 3px rgba(222, 169, 74, 0.22);
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-border);
     }
     .btn-primary {
       padding: 0.75rem;
-      background: #dea94a;
-      color: #183038;
+      background: var(--accent);
+      color: var(--accent-contrast);
       border: none;
       border-radius: 4px;
       font-size: 1rem;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.2s;
+      transition: var(--transition-fast);
     }
     .btn-primary:hover {
-      background: #c79031;
+      background: var(--accent-strong);
     }
     .btn-primary:disabled {
-      background: #ccc;
+      background: var(--surface-alt);
+      color: var(--muted);
       cursor: not-allowed;
     }
     .btn-secondary {
       padding: 0.75rem;
-      background: #123f50;
-      color: #f8f4e8;
+      background: var(--brand);
+      color: var(--brand-contrast);
       border: none;
       border-radius: 4px;
       font-size: 0.95rem;
       font-weight: 500;
       cursor: pointer;
-      transition: background 0.2s;
+      transition: var(--transition-fast);
     }
     .btn-secondary:hover {
-      background: #0f3442;
+      background: var(--brand-hover);
     }
     .btn-secondary:disabled {
-      background: #8798a0;
+      background: var(--surface-alt);
+      color: var(--muted);
       cursor: not-allowed;
     }
     .form-toggle {
       text-align: center;
       margin-top: 1rem;
-      color: #5a6f67;
+      color: var(--muted);
     }
     .form-toggle a {
-      color: #123f50;
+      color: var(--accent-text);
       cursor: pointer;
-      text-decoration: none;
+      text-decoration: underline;
     }
     .form-toggle a:hover {
-      text-decoration: underline;
+      text-decoration: none;
     }
     .error-message {
       padding: 0.75rem;
-      background: #ffebee;
-      color: #c62828;
+      background: var(--danger-soft);
+      color: var(--bad);
+      border: 1px solid var(--danger-border);
       border-radius: 4px;
-      font-size: 0.9rem;
+      font-size: var(--text-sm);
       margin-bottom: 1rem;
     }
     .is-hidden {
@@ -139,10 +150,10 @@
     }
     .info-message {
       padding: 0.75rem;
-      background: #e8f3ee;
-      color: #1f5a43;
+      background: var(--info-soft);
+      color: var(--info-text);
       border-radius: 4px;
-      font-size: 0.9rem;
+      font-size: var(--text-sm);
       margin-bottom: 1rem;
     }
     .email-divider {
@@ -150,14 +161,14 @@
       align-items: center;
       gap: 0.75rem;
       margin: 1.25rem 0 1rem;
-      color: #5a6f67;
-      font-size: 0.85rem;
+      color: var(--muted);
+      font-size: var(--text-sm);
     }
     .email-divider::before,
     .email-divider::after {
       content: "";
       flex: 1;
-      border-top: 1px solid #d9c7a4;
+      border-top: 1px solid var(--border);
     }
     .email-divider.is-hidden {
       display: none;
@@ -187,6 +198,7 @@
   </style>
 </head>
 <body>
+  <button type="button" class="theme-toggle login-theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="icon" aria-hidden="true"><use href="icons.svg#moon"></use></svg></button>
   <div class="login-container">
     <div class="login-header">
       <img src="build/icon.png" alt="Fi-Cal logo" class="login-logo" />

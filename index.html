@@ -6,51 +6,77 @@
   <title>Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.6.0" />
+  <link rel="stylesheet" href="styles.css?v=1.7.0" />
+  <script src="ui.js?v=1.7.0"></script>
 </head>
 <body class="dashboard-page">
   <aside class="accounts-sidebar">
     <div class="accounts-header">
       <h2>Accounts</h2>
-      <button id="addAccountBtn" type="button" class="add-account-btn" title="Add new account">+</button>
-      <button id="managePayeesBtn" type="button" class="manage-payees-btn" title="Manage merchants, descriptions, and amounts">📝</button>
-      <button id="settingsBtn" type="button" class="settings-btn" title="Settings">⚙</button>
+      <button id="addAccountBtn" type="button" class="add-account-btn" title="Add new account" aria-label="Add new account"><svg class="icon" aria-hidden="true"><use href="icons.svg#plus"></use></svg></button>
+      <button id="managePayeesBtn" type="button" class="manage-payees-btn" title="Manage merchants, descriptions, and amounts" aria-label="Manage merchants, descriptions, and amounts"><svg class="icon" aria-hidden="true"><use href="icons.svg#file-text"></use></svg></button>
+      <button id="settingsBtn" type="button" class="settings-btn" title="Settings" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="icons.svg#settings"></use></svg></button>
     </div>
     <ul id="accountsList" class="accounts-list"></ul>
 
-    <section class="sidebar-notepad" aria-label="Recent manual transactions">
+    <section class="sidebar-notepad" data-panel-id="recent" aria-label="Recent manual transactions">
       <div class="notepad-header">
-        <h3>Recent Transactions</h3>
+        <h3>
+          <button type="button" class="panel-toggle" aria-expanded="true" aria-controls="recentPanelBody">
+            Recent Transactions
+            <svg class="icon panel-chevron" aria-hidden="true"><use href="icons.svg#chevron-down"></use></svg>
+          </button>
+        </h3>
         <span class="notepad-subtitle">Last 10 manual entries</span>
       </div>
-      <ul id="recentTransactionsList" class="recent-transactions-list">
-        <li class="notepad-empty">No manual transactions yet.</li>
-      </ul>
+      <div id="recentPanelBody" class="panel-body">
+        <ul id="recentTransactionsList" class="recent-transactions-list">
+          <li class="notepad-empty">No manual transactions yet.</li>
+        </ul>
+      </div>
     </section>
 
-    <section class="sidebar-notepad" aria-label="Transactions for highlighted day">
+    <section class="sidebar-notepad" data-panel-id="highlighted-day" aria-label="Transactions for highlighted day">
       <div class="notepad-header">
-        <h3>Highlighted Day</h3>
+        <h3>
+          <button type="button" class="panel-toggle" aria-expanded="true" aria-controls="highlightedDayPanelBody">
+            Highlighted Day
+            <svg class="icon panel-chevron" aria-hidden="true"><use href="icons.svg#chevron-down"></use></svg>
+          </button>
+        </h3>
         <span id="selectedDayTransactionsSubtitle" class="notepad-subtitle">No day selected</span>
       </div>
-      <ul id="selectedDayTransactionsList" class="selected-day-transactions-list">
-        <li class="notepad-empty">No transactions for the selected day.</li>
-      </ul>
+      <div id="highlightedDayPanelBody" class="panel-body">
+        <ul id="selectedDayTransactionsList" class="selected-day-transactions-list">
+          <li class="notepad-empty">No transactions for the selected day.</li>
+        </ul>
+      </div>
     </section>
 
-    <section class="sidebar-notepad" aria-label="Quick notes">
+    <section class="sidebar-notepad" data-panel-id="notes" data-default-collapsed="true" aria-label="Quick notes">
       <div class="notepad-header">
-        <h3>Notes</h3>
+        <h3>
+          <button type="button" class="panel-toggle" aria-expanded="true" aria-controls="notesPanelBody">
+            Notes
+            <svg class="icon panel-chevron" aria-hidden="true"><use href="icons.svg#chevron-down"></use></svg>
+          </button>
+        </h3>
       </div>
-      <textarea id="quickNotesInput" class="quick-notes-input" maxlength="1200" placeholder="Write notes for this account..."></textarea>
+      <div id="notesPanelBody" class="panel-body">
+        <textarea id="quickNotesInput" class="quick-notes-input" maxlength="1200" placeholder="Write notes for this account..." aria-label="Notes for this account"></textarea>
+      </div>
     </section>
 
-    <section class="calculator" aria-label="Calculator">
+    <section class="calculator" data-panel-id="calculator" data-default-collapsed="true" aria-label="Calculator">
       <div class="calculator-header">
-        <h3>Calculator</h3>
-        <button id="calculatorToggle" type="button" class="calculator-toggle" aria-expanded="true" aria-controls="calculatorBody">−</button>
+        <h3>
+          <button id="calculatorToggle" type="button" class="panel-toggle" aria-expanded="true" aria-controls="calculatorBody">
+            Calculator
+            <svg class="icon panel-chevron" aria-hidden="true"><use href="icons.svg#chevron-down"></use></svg>
+          </button>
+        </h3>
       </div>
-      <div id="calculatorBody" class="calculator-body">
+      <div id="calculatorBody" class="calculator-body panel-body">
         <input id="calculatorDisplay" type="text" value="0" aria-label="Calculator display" readonly />
         <div id="calculatorKeys" class="calculator-keys" role="group" aria-label="Calculator buttons">
           <button type="button" data-action="clear">C</button>
@@ -84,22 +110,24 @@
 
   <main class="app">
     <header class="topbar topbar-brand">
-      <div class="topbar-spacer" aria-hidden="true"></div>
       <div class="brand-stack">
         <img src="build/icon.png" alt="Fi-Cal icon" class="page-logo" />
-        <h1>Finance Calendar</h1>
-        <p class="subtitle">Track daily totals with a balance</p>
+        <div class="brand-text">
+          <h1>Finance Calendar</h1>
+          <p class="subtitle">Track daily totals with a balance</p>
+        </div>
       </div>
       <div class="user-info">
         <span id="usernameDisplay" class="username-display"></span>
-        <button id="logoutBtn" type="button" class="logout-btn">Logout</button>
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="icon" aria-hidden="true"><use href="icons.svg#moon"></use></svg></button>
+        <button id="logoutBtn" type="button" class="logout-btn"><svg class="icon" aria-hidden="true"><use href="icons.svg#log-out"></use></svg>Logout</button>
       </div>
     </header>
 
     <section class="controls card">
       <div class="month-controls">
         <div class="month-controls-left">
-          <button id="prevMonth" type="button" class="month-nav-btn" aria-label="Previous month">←</button>
+          <button id="prevMonth" type="button" class="month-nav-btn" aria-label="Previous month"><svg class="icon" aria-hidden="true"><use href="icons.svg#chevron-left"></use></svg></button>
           <div class="month-selector-group">
             <label for="yearSelect" class="selector-label">Year</label>
             <select id="yearSelect"></select>
@@ -121,18 +149,18 @@
               <option value="11">December</option>
             </select>
           </div>
-          <button id="nextMonth" type="button" class="month-nav-btn" aria-label="Next month">→</button>
+          <button id="nextMonth" type="button" class="month-nav-btn" aria-label="Next month"><svg class="icon" aria-hidden="true"><use href="icons.svg#chevron-right"></use></svg></button>
         </div>
         <div class="stat current-account-inline">
           <span class="label">Current Account</span>
           <strong id="currentAccountDisplay">No account selected</strong>
         </div>
         <div class="top-links-group">
-          <a href="graph.html" class="graph-link">📊 Graph</a>
-          <a href="categories.html" class="graph-link">📂 Categories</a>
-          <a href="profile.html" class="graph-link">👤 Profile</a>
-          <a href="/admin" id="adminConsoleLink" class="graph-link" hidden>👥 Admin</a>
-          <button id="toggleRightPanelBtn" type="button" class="sidebar-toggle-btn" aria-expanded="true" title="Hide right panel">▣</button>
+          <a href="graph.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#bar-chart"></use></svg>Graph</a>
+          <a href="categories.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#pie-chart"></use></svg>Categories</a>
+          <a href="profile.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#user"></use></svg>Profile</a>
+          <a href="/admin" id="adminConsoleLink" class="graph-link" hidden><svg class="icon" aria-hidden="true"><use href="icons.svg#users"></use></svg>Admin</a>
+          <button id="toggleRightPanelBtn" type="button" class="sidebar-toggle-btn" aria-expanded="true" aria-label="Hide month panel" title="Hide right panel"><svg class="icon" aria-hidden="true"><use href="icons.svg#panel-right"></use></svg></button>
         </div>
       </div>
 
@@ -541,6 +569,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=1.6.0"></script>
+  <script src="app.js?v=1.7.0"></script>
 </body>
 </html>

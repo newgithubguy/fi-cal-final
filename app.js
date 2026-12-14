@@ -122,7 +122,6 @@ const editTransferAccountInput = document.getElementById("editTransferAccountInp
 const editTransferAccountLabel = document.getElementById("editTransferAccountLabel");
 const calculatorDisplay = document.getElementById("calculatorDisplay");
 const calculatorKeys = document.getElementById("calculatorKeys");
-const calculatorToggle = document.getElementById("calculatorToggle");
 const calculatorBody = document.getElementById("calculatorBody");
 const graphLink = document.querySelector(".graph-link");
 const PANEL_LAYOUT_STORAGE_KEY = "finance-calendar-panel-layout";
@@ -148,6 +147,17 @@ let amountHistory = [];
 let manualTransactionsNotepad = {};
 let accountQuickNotes = {};
 const HISTORY_MAX_ITEMS = 100;
+
+// Empty lists get a short message plus an optional hint about what to do next.
+function fillEmptyState(element, message, hint) {
+  element.textContent = message;
+  if (hint) {
+    const hintEl = document.createElement("span");
+    hintEl.className = "empty-state-hint";
+    hintEl.textContent = hint;
+    element.appendChild(hintEl);
+  }
+}
 
 function loadSidebarNotepads() {
   try {
@@ -191,7 +201,7 @@ function renderRecentTransactionsNotepad() {
   if (!entries.length) {
     const empty = document.createElement("li");
     empty.className = "notepad-empty";
-    empty.textContent = "No manual transactions yet.";
+    fillEmptyState(empty, "No manual transactions yet.", "Add your first transaction with the form below the calendar.");
     recentTransactionsList.appendChild(empty);
     return;
   }
@@ -300,9 +310,11 @@ function renderSelectedDayTransactionsNotepad() {
   if (!dayItems.length) {
     const empty = document.createElement("li");
     empty.className = "notepad-empty";
-    empty.textContent = selectedDateKey
-      ? `No transactions for ${selectedDateKey}.`
-      : "No transactions for the selected day.";
+    fillEmptyState(
+      empty,
+      selectedDateKey ? `No transactions for ${selectedDateKey}.` : "No transactions for the selected day.",
+      selectedDateKey ? "Pick another day, or add one below." : "Click a day on the calendar to see it here."
+    );
     selectedDayTransactionsList.appendChild(empty);
     return;
   }
@@ -512,8 +524,8 @@ function applyRightPanelVisibility(visible) {
   if (currentMonthSidebar) {
     currentMonthSidebar.classList.toggle("hidden", !shouldShow);
   }
-  toggleRightPanelBtn.textContent = shouldShow ? "▣" : "▢";
   toggleRightPanelBtn.setAttribute("aria-expanded", String(shouldShow));
+  toggleRightPanelBtn.setAttribute("aria-label", shouldShow ? "Hide month panel" : "Show month panel");
   toggleRightPanelBtn.title = shouldShow ? "Hide month panel" : "Show month panel";
 
   try {
@@ -768,14 +780,16 @@ function renderPayeesList() {
     editBtn.className = "manage-edit-btn";
     editBtn.title = "Edit";
     editBtn.type = "button";
-    editBtn.textContent = "✎";
+    editBtn.appendChild(FiCalUI.icon("edit"));
+    editBtn.setAttribute("aria-label", "Edit");
     editBtn.onclick = () => editPayee(index);
 
     const deleteBtn = document.createElement("button");
     deleteBtn.className = "manage-delete-btn";
     deleteBtn.title = "Delete";
     deleteBtn.type = "button";
-    deleteBtn.textContent = "×";
+    deleteBtn.appendChild(FiCalUI.icon("x"));
+    deleteBtn.setAttribute("aria-label", "Delete");
     deleteBtn.onclick = () => deletePayee(index);
 
     actions.appendChild(editBtn);
@@ -811,14 +825,16 @@ function renderDescriptionsList() {
     editBtn.className = "manage-edit-btn";
     editBtn.title = "Edit";
     editBtn.type = "button";
-    editBtn.textContent = "✎";
+    editBtn.appendChild(FiCalUI.icon("edit"));
+    editBtn.setAttribute("aria-label", "Edit");
     editBtn.onclick = () => editDescription(index);
 
     const deleteBtn = document.createElement("button");
     deleteBtn.className = "manage-delete-btn";
     deleteBtn.title = "Delete";
     deleteBtn.type = "button";
-    deleteBtn.textContent = "×";
+    deleteBtn.appendChild(FiCalUI.icon("x"));
+    deleteBtn.setAttribute("aria-label", "Delete");
     deleteBtn.onclick = () => deleteDescription(index);
 
     actions.appendChild(editBtn);
@@ -859,14 +875,16 @@ function renderAmountsList() {
     editBtn.className = "manage-edit-btn";
     editBtn.title = "Edit";
     editBtn.type = "button";
-    editBtn.textContent = "✎";
+    editBtn.appendChild(FiCalUI.icon("edit"));
+    editBtn.setAttribute("aria-label", "Edit");
     editBtn.onclick = () => editAmountHistoryItem(index);
 
     const deleteBtn = document.createElement("button");
     deleteBtn.className = "manage-delete-btn";
     deleteBtn.title = "Delete";
     deleteBtn.type = "button";
-    deleteBtn.textContent = "×";
+    deleteBtn.appendChild(FiCalUI.icon("x"));
+    deleteBtn.setAttribute("aria-label", "Delete");
     deleteBtn.onclick = () => deleteAmountHistoryItem(index);
 
     actions.appendChild(editBtn);
@@ -1137,12 +1155,51 @@ if (editRecurrenceEndDateInput) {
   });
 }
 
-if (calculatorToggle && calculatorBody) {
-  calculatorToggle.addEventListener("click", () => {
-    const isHidden = calculatorBody.classList.toggle("hidden");
-    calculatorToggle.setAttribute("aria-expanded", (!isHidden).toString());
+const SIDEBAR_PANELS_KEY = "finance-calendar-sidebar-panels";
+
+function readSidebarPanelState() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SIDEBAR_PANELS_KEY) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+// Sidebar sections collapse independently and remember their state between visits.
+function setupSidebarPanels() {
+  const state = readSidebarPanelState();
+
+  document.querySelectorAll("[data-panel-id]").forEach((section) => {
+    const panelId = section.dataset.panelId;
+    const toggle = section.querySelector(".panel-toggle");
+    const body = section.querySelector(".panel-body");
+    if (!panelId || !toggle || !body) {
+      return;
+    }
+
+    const applyCollapsed = (collapsed) => {
+      section.classList.toggle("is-collapsed", collapsed);
+      body.classList.toggle("hidden", collapsed);
+      toggle.setAttribute("aria-expanded", String(!collapsed));
+    };
+
+    applyCollapsed(typeof state[panelId] === "boolean" ? state[panelId] : section.dataset.defaultCollapsed === "true");
+
+    toggle.addEventListener("click", () => {
+      const collapsed = !section.classList.contains("is-collapsed");
+      applyCollapsed(collapsed);
+
+      try {
+        localStorage.setItem(SIDEBAR_PANELS_KEY, JSON.stringify({ ...readSidebarPanelState(), [panelId]: collapsed }));
+      } catch {
+        // Ignore localStorage failures.
+      }
+    });
   });
 }
+
+setupSidebarPanels();
 
 if (calculatorKeys && calculatorDisplay) {
   let calculatorExpression = calculatorDisplay.value || "0";
@@ -2587,6 +2644,15 @@ function formatCurrency(value) {
   }).format(value);
 }
 
+function formatCurrencyCompact(value) {
+  return new Intl.NumberFormat(undefined, {
+    style: "currency",
+    currency: "USD",
+    notation: "compact",
+    maximumFractionDigits: Math.abs(value) >= 1000 ? 1 : 0,
+  }).format(value);
+}
+
 function getNextRecurrenceDate(dateStr, recurrence, preferredDay = null) {
   const date = new Date(dateStr + 'T00:00:00');
   
@@ -2771,6 +2837,34 @@ function getBalanceBefore(dateKey) {
     .reduce((sum, item) => sum + item.amount, 0);
 }
 
+// One "Label  $amount" line for a calendar cell; the label is hidden visually on narrow screens.
+function createAmountLine(className, label, amount) {
+  const line = document.createElement("div");
+  line.className = className;
+  line.title = label;
+  if (amount > 0) line.classList.add("positive");
+  if (amount < 0) line.classList.add("negative");
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "amount-label";
+  labelEl.textContent = label;
+
+  const valueEl = document.createElement("span");
+  valueEl.className = "amount-value";
+
+  // Very narrow cells (phones) show the compact form; CSS picks whichever fits.
+  const fullEl = document.createElement("span");
+  fullEl.className = "amount-full";
+  fullEl.textContent = formatCurrency(amount);
+  const compactEl = document.createElement("span");
+  compactEl.className = "amount-compact";
+  compactEl.textContent = formatCurrencyCompact(amount);
+  valueEl.append(fullEl, compactEl);
+
+  line.append(labelEl, valueEl);
+  return line;
+}
+
 function renderCalendar() {
   const year = currentMonth.getFullYear();
   const month = currentMonth.getMonth();
@@ -2842,17 +2936,14 @@ function renderCalendar() {
     dayNum.className = "day-number";
     dayNum.textContent = String(date.getDate());
 
-    const dailyTotal = document.createElement("div");
-    dailyTotal.className = "daily-total";
-    dailyTotal.textContent = `Day: ${formatCurrency(dayAmount)}`;
-    if (dayAmount > 0) dailyTotal.classList.add("positive");
-    if (dayAmount < 0) dailyTotal.classList.add("negative");
+    const dayBalance = isCurrentMonth ? runningBalance : getBalanceBefore(dateKey) + dayAmount;
 
-    const balanceTotal = document.createElement("div");
-    balanceTotal.className = "balance-total";
-    balanceTotal.textContent = `Balance: ${formatCurrency(isCurrentMonth ? runningBalance : getBalanceBefore(dateKey) + dayAmount)}`;
-    if ((isCurrentMonth ? runningBalance : getBalanceBefore(dateKey) + dayAmount) > 0) balanceTotal.classList.add("positive");
-    if ((isCurrentMonth ? runningBalance : getBalanceBefore(dateKey) + dayAmount) < 0) balanceTotal.classList.add("negative");
+    const dailyTotal = createAmountLine("daily-total", "Day", dayAmount);
+    const balanceTotal = createAmountLine("balance-total", "Balance", dayBalance);
+
+    if (dayBalance < 0) {
+      day.classList.add("is-overdrawn");
+    }
 
     day.append(dayNum, dailyTotal, balanceTotal);
     calendarGrid.appendChild(day);
@@ -2944,18 +3035,24 @@ function renderTransactions() {
 
   if (!sourceItems.length) {
     const empty = document.createElement("li");
-    empty.textContent = isSearchingWholeCalendar
-      ? "No transactions available to search."
-      : selectedDateKey
-        ? `No transactions for ${selectedDateKey}.`
-        : "No transactions for this month yet.";
+    empty.className = "empty-state";
+    fillEmptyState(
+      empty,
+      isSearchingWholeCalendar
+        ? "No transactions available to search."
+        : selectedDateKey
+          ? `No transactions for ${selectedDateKey}.`
+          : "No transactions for this month yet.",
+      isSearchingWholeCalendar ? "" : "Use Add Transaction above to record your first one for this day."
+    );
     transactionList.appendChild(empty);
     return;
   }
 
   if (!visibleItems.length) {
     const empty = document.createElement("li");
-    empty.textContent = `No transactions match "${transactionSearchInput?.value.trim() || ""}".`;
+    empty.className = "empty-state";
+    fillEmptyState(empty, `No transactions match "${transactionSearchInput?.value.trim() || ""}".`, "Try a different date, merchant, description or amount.");
     transactionList.appendChild(empty);
     return;
   }
@@ -2981,7 +3078,7 @@ function renderTransactions() {
     if (item.linkedTransactionId && item.linkedAccountId) {
       const linkedIndicator = document.createElement("span");
       linkedIndicator.className = "linked-indicator";
-      linkedIndicator.textContent = getAccountNameById(item.linkedAccountId);
+      linkedIndicator.append(FiCalUI.icon("link"), getAccountNameById(item.linkedAccountId));
       linkedIndicator.title = `Linked to ${getAccountNameById(item.linkedAccountId)}`;
       description.appendChild(linkedIndicator);
     }
@@ -3102,7 +3199,7 @@ function renderMonthPanel(panel, monthOffset) {
   if (!visibleItems.length) {
     const empty = document.createElement("li");
     empty.className = "month-transaction-empty";
-    empty.textContent = "No transactions for this month.";
+    fillEmptyState(empty, "No transactions for this month.");
     list.appendChild(empty);
     return;
   }
@@ -3248,8 +3345,10 @@ function renderAccounts() {
 
     const renameBtn = document.createElement('button');
     renameBtn.className = 'rename-account-btn';
-    renameBtn.textContent = '✎';
+    renameBtn.type = 'button';
+    renameBtn.appendChild(FiCalUI.icon('edit'));
     renameBtn.title = 'Rename account';
+    renameBtn.setAttribute('aria-label', `Rename account ${account.name}`);
     renameBtn.onclick = (e) => {
       e.stopPropagation();
       renameAccount(account.id);
@@ -3257,8 +3356,10 @@ function renderAccounts() {
 
     const colorBtn = document.createElement('button');
     colorBtn.className = 'account-color-btn';
-    colorBtn.textContent = '🎨';
+    colorBtn.type = 'button';
+    colorBtn.appendChild(FiCalUI.icon('palette'));
     colorBtn.title = 'Change account color';
+    colorBtn.setAttribute('aria-label', `Change color for account ${account.name}`);
     colorBtn.onclick = (e) => {
       e.stopPropagation();
       openAccountColorPicker(account.id);
@@ -3271,8 +3372,10 @@ function renderAccounts() {
     if (index > 0) {
       const setPrimaryBtn = document.createElement('button');
       setPrimaryBtn.className = 'set-primary-btn';
-      setPrimaryBtn.textContent = '⭐';
+      setPrimaryBtn.type = 'button';
+      setPrimaryBtn.appendChild(FiCalUI.icon('star'));
       setPrimaryBtn.title = 'Make this the primary account';
+      setPrimaryBtn.setAttribute('aria-label', `Make ${account.name} the primary account`);
       setPrimaryBtn.onclick = (e) => {
         e.stopPropagation();
         setPrimaryAccount(account.id);
@@ -3283,8 +3386,10 @@ function renderAccounts() {
     if (index > 0) {
       const deleteBtn = document.createElement('button');
       deleteBtn.className = 'delete-account-btn';
-      deleteBtn.textContent = '×';
+      deleteBtn.type = 'button';
+      deleteBtn.appendChild(FiCalUI.icon('x'));
       deleteBtn.title = 'Delete account';
+      deleteBtn.setAttribute('aria-label', `Delete account ${account.name}`);
       deleteBtn.onclick = (e) => {
         e.stopPropagation();
         deleteAccount(account.id);

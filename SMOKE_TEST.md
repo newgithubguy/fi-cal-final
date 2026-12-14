@@ -119,6 +119,16 @@ Expected:
 - Open browser device emulator (iPhone/Pixel preset)
 - Verify sidebar/cards stack correctly
 - Verify no horizontal scrolling on key pages
+- Verify calendar amounts are readable and buttons are easy to tap
 
 Expected:
 - Layout remains usable on small screens.
+
+## 10) Theme And Sidebar Panels
+
+- Use the moon/sun button to switch between light and dark on the calendar, Graph, Categories, Profile and login pages
+- Collapse Notes and Recent Transactions, reload the page
+
+Expected:
+- Theme choice persists across pages and reloads; charts redraw with readable text in both themes
+- Collapsed panels stay collapsed after reload.

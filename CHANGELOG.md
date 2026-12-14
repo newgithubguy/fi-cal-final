@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-13 (v1.7.0)
+
+### Added
+- **Dark mode** with a light/dark toggle on every page. It follows your system setting until you choose, and your choice is remembered. Charts redraw in the new theme immediately.
+- **Collapsible sidebar panels** (Recent Transactions, Highlighted Day, Notes, Calculator). Each remembers whether it was open or closed; Notes and Calculator start collapsed.
+- **Overdrawn days** in the calendar get a subtle red tint, and the running balance is now the prominent (bold, larger) figure in each day cell, shown beneath the day's change.
+- A consistent **SVG icon set** (`icons.svg`) replaces the emoji icons, so icons look the same on every device and follow the theme colors.
+- Helpful **empty-state hints** in the sidebar and transaction lists.
+
+### Changed
+- Compact, left-aligned page header with the logo, title and theme toggle; the same header style is used on the Graph, Categories, Profile and Admin pages.
+- Amounts use tabular numerals and are right-aligned so digits line up. On phones, very narrow calendar cells show compact amounts (for example `$1.8K`).
+- Smaller text was raised to a shared type scale (nothing below 0.8rem except phone calendar amounts), and a few colors were adjusted for contrast (muted text, green amounts, gold text).
+- Transitions only animate the properties that change and respect the system "reduce motion" setting. All buttons and inputs now show a visible keyboard focus ring.
+- Touch targets are 40-44px on phones.
+- The calendar controls wrap instead of overflowing on mid-size screens.
+- Login page now uses the shared theme colors.
+
+### Fixed
+- "Clear all data" now also removes the user's alert preferences, login codes and sessions, and signs them out.
+
 ## 2026-12-12 (v1.6.0)
 
 ### Added

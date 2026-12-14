@@ -2011,16 +2011,23 @@ async function deleteUserData(tx, userId) {
   await tx.run('DELETE FROM entry_histories WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)', [userId]);
   await tx.run('DELETE FROM budgets WHERE user_id = ?', [userId]);
   await tx.run('DELETE FROM alert_log WHERE user_id = ?', [userId]);
+  await tx.run('DELETE FROM user_preferences WHERE user_id = ?', [userId]);
+  await tx.run('DELETE FROM login_codes WHERE user_id = ?', [userId]);
   await tx.run('DELETE FROM active_account WHERE user_id = ?', [userId]);
+  await tx.run("DELETE FROM sessions WHERE json_extract(sess, '$.userId') = ?", [userId]);
   await tx.run('DELETE FROM accounts WHERE user_id = ?', [userId]);
 }
 
 // Clear all database data
 app.delete('/api/clear-all', requireAuth, async (req, res) => {
   try {
-    await withTransaction((tx) => deleteUserData(tx, req.session.userId));
-    console.log('Database cleared successfully');
-    res.json({ success: true, message: 'All data cleared' });
+    const userId = req.session.userId;
+    await withTransaction((tx) => deleteUserData(tx, userId));
+    await destroyUserSessions(userId);
+    req.session.destroy(() => {
+      console.log('Database cleared successfully');
+      res.json({ success: true, message: 'All data cleared' });
+    });
   } catch (error) {
     sendRouteError(res, error, 'Failed to clear database');
   }

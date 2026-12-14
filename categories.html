@@ -6,21 +6,30 @@
   <title>Category Breakdown - Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.6.0" />
+  <link rel="stylesheet" href="styles.css?v=1.7.0" />
+  <script src="ui.js?v=1.7.0"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
 <body>
   <main class="app">
-    <header class="topbar">
-      <h1>Category Breakdown</h1>
-      <p class="subtitle">Analyze your spending and income by category</p>
+    <header class="topbar topbar-brand">
+      <div class="brand-stack">
+        <img src="build/icon.png" alt="Fi-Cal icon" class="page-logo" />
+        <div class="brand-text">
+          <h1>Category Breakdown</h1>
+          <p class="subtitle">Analyze your spending and income by category</p>
+        </div>
+      </div>
+      <div class="user-info">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="icon" aria-hidden="true"><use href="icons.svg#moon"></use></svg></button>
+      </div>
     </header>
 
     <section class="controls card">
       <div class="graph-controls">
-        <a href="index.html" class="back-link">← Back to Calendar</a>
-        <a href="graph.html" class="graph-link">📊 Graph</a>
-        <button id="refreshDataBtn" class="refresh-btn" title="Refresh data">🔄 Refresh</button>
+        <a href="index.html" class="back-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#arrow-left"></use></svg>Back to Calendar</a>
+        <a href="graph.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#bar-chart"></use></svg>Graph</a>
+        <button id="refreshDataBtn" class="refresh-btn" title="Refresh data"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Refresh</button>
         <div class="view-mode-controls">
           <label>
             <input type="radio" name="viewMode" value="timeRange" checked />
@@ -135,7 +144,7 @@
     </section>
   </main>
 
-  <script src="categories.js?v=1.6.0"></script>
+  <script src="categories.js?v=1.7.0"></script>
 </body>
 </html>
 

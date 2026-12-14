@@ -548,7 +548,7 @@ function updateChart() {
         },
         x: {
           grid: {
-            color: 'rgba(217, 199, 164, 0.45)',
+            color: border,
           },
           ticks: {
             color: text,
@@ -593,12 +593,17 @@ if (chartTypeSelect) {
 if (refreshDataBtn) {
   refreshDataBtn.addEventListener('click', async () => {
     refreshDataBtn.disabled = true;
-    refreshDataBtn.textContent = '🔄 Refreshing...';
+    refreshDataBtn.replaceChildren(FiCalUI.icon('refresh'), 'Refreshing...');
     await initialize();
     refreshDataBtn.disabled = false;
-    refreshDataBtn.textContent = '🔄 Refresh';
+    refreshDataBtn.replaceChildren(FiCalUI.icon('refresh'), 'Refresh');
   });
 }
+
+// The chart takes its colors from the theme, so redraw it when the theme changes.
+window.addEventListener('fical-themechange', () => {
+  updateChart();
+});
 
 // Initialize year selector and render chart
 async function initialize() {

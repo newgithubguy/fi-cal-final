@@ -1,6 +1,19 @@
 # What's New
 
-## Latest Updates (v1.6.0)
+## Latest Updates (v1.7.0)
+
+**Look & Feel:**
+- **Dark mode.** Use the sun/moon button in the top corner of any page. It follows your device setting until you pick one, and remembers your choice. Charts switch too.
+- **Tidier sidebar.** Recent Transactions, Highlighted Day, Notes and Calculator each fold away and stay that way next time. Notes and Calculator start folded.
+- **Clearer calendar.** Each day shows that day's change with the running balance beneath it. Days that end below zero get a soft red tint.
+- **Cleaner icons and header.** One consistent icon set replaces the emoji, and the page header is more compact on every page.
+- **Easier on phones.** Bigger tap targets, compact amounts such as $1.8K in the small calendar cells, and controls that wrap instead of spilling off the screen.
+- **Easier to read.** Larger small text, better contrast, amounts that line up, and a visible outline when you navigate with the keyboard.
+
+**Fix:**
+- **Clear all data** now also removes your alert settings and sign-in codes, and signs you out.
+
+## Previous Updates (v1.6.0)
 
 **Email Alerts (you choose):**
 - New **Profile** page (👤 Profile in the top bar). Turn on a **negative balance warning** and/or **upcoming bill reminders**. Both are off until you switch them on, and you can turn them off any time.
