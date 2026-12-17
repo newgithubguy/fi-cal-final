@@ -187,6 +187,17 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Release notes shown on the public What's New page; WHATS_NEW.md stays the single source.
+app.get('/api/whats-new', (req, res) => {
+  fs.readFile(path.join(__dirname, 'WHATS_NEW.md'), 'utf8', (error, content) => {
+    if (error) {
+      return res.status(404).json({ error: 'Release notes not available' });
+    }
+
+    res.type('text/plain').send(content);
+  });
+});
+
 // Initialize SQLite database
 let resolveDbReady;
 const dbReady = new Promise((resolve) => {

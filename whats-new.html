@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>What's New - Finance Calendar</title>
+  <link rel="icon" type="image/png" href="build/icon.png" />
+  <link rel="shortcut icon" href="build/icon.ico" />
+  <link rel="stylesheet" href="styles.css?v=1.7.0" />
+  <script src="ui.js?v=1.7.0"></script>
+  <style>
+    .whats-new-shell {
+      width: min(860px, calc(100% - 32px));
+    }
+    .release {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+    }
+    .release.is-latest {
+      border-color: var(--accent);
+    }
+    .release h2 {
+      margin: 0 0 8px;
+      font-size: 1.25rem;
+    }
+    .release-badge {
+      display: inline-block;
+      margin-left: 8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-contrast);
+      font-size: var(--text-xs);
+      font-weight: 700;
+      vertical-align: middle;
+    }
+    .release h3 {
+      margin: 16px 0 6px;
+      font-size: 1rem;
+    }
+    .release p {
+      margin: 8px 0;
+      line-height: 1.5;
+    }
+    .release ul {
+      margin: 6px 0 0;
+      padding-left: 22px;
+      line-height: 1.5;
+    }
+    .release li + li {
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body class="admin-page">
+  <main class="admin-shell whats-new-shell">
+    <header class="topbar card admin-topbar">
+      <div>
+        <p class="admin-eyebrow">Release notes</p>
+        <h1>What's New</h1>
+        <p class="subtitle">Recent improvements to Fi-Cal.</p>
+      </div>
+      <div class="top-links-group admin-links">
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="icon" aria-hidden="true"><use href="icons.svg#moon"></use></svg></button>
+        <a href="/index.html" class="back-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#arrow-left"></use></svg>Back to App</a>
+      </div>
+    </header>
+
+    <p id="releaseStatus" class="admin-message" aria-live="polite">Loading...</p>
+    <div id="releases" class="admin-shell" style="width: 100%; margin: 0;"></div>
+  </main>
+
+  <script>
+    const releasesEl = document.getElementById('releases');
+    const statusEl = document.getElementById('releaseStatus');
+
+    // Inline formatting limited to **bold**; everything else is inserted as plain text.
+    function appendInline(parent, text) {
+      const parts = text.split(/(\*\*[^*]+\*\*)/g);
+      for (const part of parts) {
+        if (!part) continue;
+        if (part.startsWith('**') && part.endsWith('**')) {
+          const strong = document.createElement('strong');
+          strong.textContent = part.slice(2, -2);
+          parent.appendChild(strong);
+        } else {
+          parent.appendChild(document.createTextNode(part));
+        }
+      }
+    }
+
+    function render(markdown) {
+      let release = null;
+      let list = null;
+      let count = 0;
+
+      for (const rawLine of markdown.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith('# ')) {
+          list = null;
+          continue;
+        }
+
+        if (line.startsWith('## ')) {
+          release = document.createElement('section');
+          release.className = 'release';
+          const heading = document.createElement('h2');
+          heading.textContent = line.slice(3);
+          release.appendChild(heading);
+          releasesEl.appendChild(release);
+          list = null;
+          count += 1;
+          if (count === 1) {
+            release.classList.add('is-latest');
+            const badge = document.createElement('span');
+            badge.className = 'release-badge';
+            badge.textContent = 'Latest';
+            heading.appendChild(badge);
+          }
+          continue;
+        }
+
+        if (!release) continue;
+
+        if (line.startsWith('- ')) {
+          if (!list) {
+            list = document.createElement('ul');
+            release.appendChild(list);
+          }
+          const item = document.createElement('li');
+          appendInline(item, line.slice(2));
+          list.appendChild(item);
+          continue;
+        }
+
+        list = null;
+        const isLabel = /^\*\*[^*]+\*\*$/.test(line);
+        const block = document.createElement(isLabel ? 'h3' : 'p');
+        appendInline(block, isLabel ? line.slice(2, -2) : line);
+        release.appendChild(block);
+      }
+
+      return count;
+    }
+
+    async function load() {
+      try {
+        const response = await fetch('/api/whats-new');
+        if (!response.ok) throw new Error('Request failed');
+        const count = render(await response.text());
+        statusEl.textContent = count ? '' : 'No release notes yet.';
+        statusEl.hidden = Boolean(count);
+      } catch (error) {
+        statusEl.textContent = 'Release notes could not be loaded.';
+      }
+    }
+
+    load();
+  </script>
+</body>
+</html>

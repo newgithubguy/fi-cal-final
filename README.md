@@ -224,6 +224,10 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 - On smaller screens, these windows collapse into a single-column stacked layout.
 - The right side shows three collapsible panels with the **previous**, **current**, and **following** month's transactions and their income / expense / net totals. Click a row to jump to that date.
 
+## User Guide
+
+- See [USER_GUIDE.md](USER_GUIDE.md) for step-by-step instructions on using the app.
+
 ## Release Notes
 
 - See [CHANGELOG.md](CHANGELOG.md) for the detailed project changelog.

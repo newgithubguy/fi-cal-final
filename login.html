@@ -27,10 +27,100 @@
       z-index: 10;
     }
 
+    .login-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 400px;
+      gap: 1.5rem 3rem;
+      align-items: center;
+      max-width: 1000px;
+      width: 100%;
+      margin: 32px auto 0;
+    }
+
+    .login-intro {
+      color: #f4faf7;
+    }
+    .login-intro h2 {
+      margin: 0 0 0.6rem;
+      font-size: 1.8rem;
+      line-height: 1.2;
+    }
+    .login-intro-lead {
+      margin: 0 0 1.25rem;
+      font-size: 1.05rem;
+      line-height: 1.5;
+      color: rgba(244, 250, 247, 0.85);
+    }
+    .login-preview {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 804 / 400;
+      object-fit: cover;
+      object-position: top;
+      margin: 0 0 1.25rem;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+    }
+    .login-footer {
+      grid-column: 1 / -1;
+      text-align: center;
+      font-size: var(--text-sm);
+      color: rgba(244, 250, 247, 0.75);
+    }
+    .login-footer a {
+      color: #ffd98a;
+      text-decoration: underline;
+    }
+    .login-footer a:hover {
+      text-decoration: none;
+    }
+    .login-footer-sep {
+      margin: 0 0.5rem;
+    }
+    .feature-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.8rem;
+    }
+    .feature-list li {
+      display: flex;
+      gap: 0.85rem;
+      align-items: flex-start;
+    }
+    .feature-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 40px;
+      height: 40px;
+      flex-shrink: 0;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffd98a;
+    }
+    .feature-icon .icon {
+      width: 1.3rem;
+      height: 1.3rem;
+    }
+    .feature-text strong {
+      display: block;
+      margin-bottom: 0.15rem;
+    }
+    .feature-text span {
+      font-size: var(--text-sm);
+      line-height: 1.45;
+      color: rgba(244, 250, 247, 0.8);
+    }
+
     .login-container {
       max-width: 400px;
       width: 100%;
-      margin: 56px auto 0;
+      margin: 0;
       padding: 2rem;
       background: var(--card);
       border: 1px solid var(--border);
@@ -180,9 +270,33 @@
       width: 100%;
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 900px) {
+      .login-layout {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+        gap: 2rem;
+      }
+
       .login-container {
-        margin: 12px auto 0;
+        order: 1;
+      }
+
+      .login-intro {
+        order: 2;
+        max-width: 400px;
+      }
+
+      .login-intro h2 {
+        font-size: 1.5rem;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .login-layout {
+        margin-top: 12px;
+      }
+
+      .login-container {
         padding: 1.25rem;
       }
 
@@ -199,6 +313,39 @@
 </head>
 <body>
   <button type="button" class="theme-toggle login-theme-toggle" data-theme-toggle aria-label="Switch to dark theme" title="Switch to dark theme"><svg class="icon" aria-hidden="true"><use href="icons.svg#moon"></use></svg></button>
+  <div class="login-layout">
+  <section class="login-intro" aria-label="About Fi-Cal">
+    <h2>Plan your money, day by day</h2>
+    <p class="login-intro-lead">A finance calendar that shows what's coming, so you always know where your balance is headed.</p>
+    <img class="login-preview" src="login-preview.png" width="804" height="470" alt="Fi-Cal calendar showing daily changes and a running balance" />
+    <ul class="feature-list">
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#calendar"></use></svg></span>
+        <span class="feature-text"><strong>Calendar with a running balance</strong><span>See each day's change and balance, and the first day you would go negative.</span></span>
+      </li>
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg></span>
+        <span class="feature-text"><strong>Recurring bills and income</strong><span>Daily to yearly schedules, with optional end dates.</span></span>
+      </li>
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#link"></use></svg></span>
+        <span class="feature-text"><strong>Multiple accounts and transfers</strong><span>Keep accounts separate and move money between them with linked entries.</span></span>
+      </li>
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#pie-chart"></use></svg></span>
+        <span class="feature-text"><strong>Charts and budgets</strong><span>Graph balance trends, break down spending by category and set monthly budgets.</span></span>
+      </li>
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#bell"></use></svg></span>
+        <span class="feature-text"><strong>Optional email alerts</strong><span>Negative balance warnings and bill reminders, only if you turn them on.</span></span>
+      </li>
+      <li>
+        <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#file-text"></use></svg></span>
+        <span class="feature-text"><strong>Your data, your way</strong><span>Import and export CSV, download everything, and switch between light and dark themes.</span></span>
+      </li>
+    </ul>
+  </section>
+
   <div class="login-container">
     <div class="login-header">
       <img src="build/icon.png" alt="Fi-Cal logo" class="login-logo" />
@@ -286,6 +433,15 @@
         <button type="button" class="btn-secondary" id="changeEmailBtn">Use a different email</button>
       </form>
     </div>
+  </div>
+
+  <footer class="login-footer">
+    <span>Fi-Cal v1.7.0</span>
+    <span class="login-footer-sep" aria-hidden="true">&middot;</span>
+    <a href="/whats-new.html">What's new</a>
+    <span class="login-footer-sep" aria-hidden="true">&middot;</span>
+    <a href="https://github.com/newgithubguy/fi-cal-final/blob/HEAD/USER_GUIDE.md" target="_blank" rel="noopener noreferrer">User guide</a>
+  </footer>
   </div>
 
   <script>
