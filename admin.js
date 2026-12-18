@@ -531,6 +531,60 @@ document.getElementById("backupNowBtn").addEventListener("click", async (event) 
   }
 });
 
+function setFullBackupMessage(message, type = "info") {
+  const el = document.getElementById("fullBackupMessage");
+  el.textContent = message;
+  el.dataset.type = type;
+}
+
+document.getElementById("fullBackupForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const passphrase = document.getElementById("fullBackupPassphrase").value;
+  if (passphrase !== document.getElementById("fullBackupConfirm").value) {
+    setFullBackupMessage("The passphrases do not match.", "error");
+    return;
+  }
+
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  setFullBackupMessage("Creating full backup...");
+  try {
+    const response = await fetch(`${API_BASE_URL}/admin/full-backup`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ passphrase })
+    });
+
+    if (!response.ok) {
+      let message = "Failed to create the full backup";
+      try {
+        message = (await response.json()).error || message;
+      } catch {
+        // Keep the generic message.
+      }
+      throw new Error(message);
+    }
+
+    const match = /filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = match ? match[1] : "fical-full-backup.fcbackup";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
+
+    form.reset();
+    setFullBackupMessage("Full backup downloaded. Keep the file and the passphrase safe.", "success");
+  } catch (error) {
+    setFullBackupMessage(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
 async function initializeAdminConsole() {
   const allowed = await checkAdminAccess();
   if (!allowed) {

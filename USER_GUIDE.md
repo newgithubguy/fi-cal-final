@@ -314,7 +314,18 @@ The SMTP password is stored encrypted and is never shown again. Email sign-in ne
 
 - Automatic backups run daily by default (`BACKUP_INTERVAL_HOURS`, `BACKUP_KEEP`).
 - Click **Back up now** for an immediate copy.
-- Use **Download** next to a backup in the list to save it. Keep downloads private, since they contain all users' data and password hashes.
+- Use **Download** next to a backup in the list to save it. Keep downloads private, since they contain all users' data and password hashes. These copies do not include the SMTP encryption key, so use a full backup (below) when moving to a new server.
+
+### Move everything to a new server (full backup and restore)
+
+1. In the Admin Console, scroll to **Full backup**.
+2. Enter a passphrase (at least 8 characters) twice and click **Download full backup**. Save the `.fcbackup` file somewhere safe and remember the passphrase, because it cannot be recovered.
+3. Start the new container with an empty data volume and open its login page.
+4. Under **Admin Login**, click **Restore from a backup** (it only appears while the server has no users).
+5. Choose the `.fcbackup` file, enter the passphrase and click **Restore**.
+6. The page reloads. Sign in with your usual username and password. Everyone else signs in again too, since sessions are not carried over.
+
+The file includes all users, accounts, transactions, budgets, alert settings and the SMTP provider settings, with the saved SMTP password re-protected for the new server. Restore is refused if the new server already has users.
 
 ## 16. Tips and troubleshooting
 

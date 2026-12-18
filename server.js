@@ -7,6 +7,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const zlib = require('zlib');
 const nodemailer = require('nodemailer');
 const createAlertService = require('./alerts');
 
@@ -945,9 +946,9 @@ function encryptSecret(plainText) {
   return [iv, cipher.getAuthTag(), encrypted].map((part) => part.toString('base64')).join(':');
 }
 
-function decryptSecret(payload) {
+function decryptSecret(payload, key = SETTINGS_KEY) {
   const [iv, tag, encrypted] = String(payload).split(':').map((part) => Buffer.from(part, 'base64'));
-  const decipher = crypto.createDecipheriv('aes-256-gcm', SETTINGS_KEY, iv);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
 }
@@ -2411,6 +2412,250 @@ app.get('/api/admin/backups/:name', requireAdmin, (req, res) => {
   }
 
   res.download(file, req.params.name);
+});
+
+// Full backup: one passphrase-encrypted file with the whole database plus the key that protects the
+// saved SMTP password, so everything can be restored on a brand-new installation.
+// Layout: magic | salt(16) | iv(12) | auth tag(16) | AES-256-GCM(gzip(metaLength(4) | meta JSON | database)).
+const FULL_BACKUP_MAGIC = Buffer.from('FICALBK1');
+const FULL_BACKUP_MIN_PASSPHRASE = 8;
+const FULL_BACKUP_HEADER_BYTES = FULL_BACKUP_MAGIC.length + 16 + 12 + 16;
+const RESTORE_TABLES = ['users', 'accounts', 'transactions', 'settings', 'user_preferences', 'budgets', 'active_account', 'entry_histories', 'alert_log'];
+
+let appVersion = 'unknown';
+try {
+  appVersion = require('./package.json').version;
+} catch {
+  // Version is informational only.
+}
+
+function sealFullBackup(meta, databaseBytes, passphrase) {
+  const metaBytes = Buffer.from(JSON.stringify(meta), 'utf8');
+  const lengthBytes = Buffer.alloc(4);
+  lengthBytes.writeUInt32BE(metaBytes.length);
+
+  const salt = crypto.randomBytes(16);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', crypto.scryptSync(passphrase, salt, 32), iv);
+  const encrypted = Buffer.concat([
+    cipher.update(zlib.gzipSync(Buffer.concat([lengthBytes, metaBytes, databaseBytes]))),
+    cipher.final()
+  ]);
+
+  return Buffer.concat([FULL_BACKUP_MAGIC, salt, iv, cipher.getAuthTag(), encrypted]);
+}
+
+function openFullBackup(file, passphrase) {
+  if (file.length <= FULL_BACKUP_HEADER_BYTES || !file.subarray(0, FULL_BACKUP_MAGIC.length).equals(FULL_BACKUP_MAGIC)) {
+    throw new HttpError(400, 'This is not a Fi-Cal full backup file');
+  }
+
+  let offset = FULL_BACKUP_MAGIC.length;
+  const salt = file.subarray(offset, offset += 16);
+  const iv = file.subarray(offset, offset += 12);
+  const tag = file.subarray(offset, offset += 16);
+
+  let plain;
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', crypto.scryptSync(passphrase, salt, 32), iv);
+    decipher.setAuthTag(tag);
+    plain = zlib.gunzipSync(Buffer.concat([decipher.update(file.subarray(offset)), decipher.final()]));
+  } catch {
+    throw new HttpError(400, 'Wrong passphrase, or the backup file is damaged');
+  }
+
+  try {
+    const metaLength = plain.readUInt32BE(0);
+    return {
+      meta: JSON.parse(plain.subarray(4, 4 + metaLength).toString('utf8')),
+      databaseBytes: plain.subarray(4 + metaLength)
+    };
+  } catch {
+    throw new HttpError(400, 'The backup file is damaged');
+  }
+}
+
+function openSqliteFile(file, mode) {
+  return new Promise((resolve, reject) => {
+    const handle = new sqlite3.Database(file, mode, (error) => (error ? reject(error) : resolve(handle)));
+  });
+}
+
+function sqliteAll(handle, sql) {
+  return new Promise((resolve, reject) => {
+    handle.all(sql, (error, rows) => (error ? reject(error) : resolve(rows || [])));
+  });
+}
+
+function sqliteExec(handle, sql) {
+  return new Promise((resolve, reject) => {
+    handle.exec(sql, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function closeSqlite(handle) {
+  return new Promise((resolve) => handle.close(() => resolve()));
+}
+
+app.post('/api/admin/full-backup', requireAdmin, async (req, res) => {
+  const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
+  if (passphrase.length < FULL_BACKUP_MIN_PASSPHRASE) {
+    return res.status(400).json({ error: `Use a passphrase of at least ${FULL_BACKUP_MIN_PASSPHRASE} characters` });
+  }
+
+  const temp = path.join(dataDir, `full-backup-${crypto.randomBytes(6).toString('hex')}.tmp.db`);
+  try {
+    await dbRun('VACUUM INTO ?', [temp]);
+
+    // Sign-in sessions and one-time codes are not part of a backup.
+    const copy = await openSqliteFile(temp, sqlite3.OPEN_READWRITE);
+    try {
+      await sqliteExec(copy, 'DELETE FROM sessions; DELETE FROM login_codes;');
+    } finally {
+      await closeSqlite(copy);
+    }
+
+    const file = sealFullBackup(
+      { format: 1, createdAt: new Date().toISOString(), appVersion, settingsKey: SETTINGS_KEY.toString('hex') },
+      fs.readFileSync(temp),
+      passphrase
+    );
+
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    res.set({
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="fical-full-backup-${stamp}.fcbackup"`,
+      'Cache-Control': 'no-store'
+    });
+    res.send(file);
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to create the full backup');
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+});
+
+async function restoreFromDatabaseFile(file, meta) {
+  const source = await openSqliteFile(file, sqlite3.OPEN_READONLY);
+  try {
+    let sourceTables;
+    try {
+      sourceTables = new Set((await sqliteAll(source, "SELECT name FROM sqlite_master WHERE type = 'table'")).map((row) => row.name));
+    } catch {
+      throw new HttpError(400, 'The backup does not contain a valid database');
+    }
+
+    if (!sourceTables.has('users')) {
+      throw new HttpError(400, 'The backup does not contain any users');
+    }
+
+    return await withTransaction(async (tx) => {
+      // Checked again inside the write lock so two restores can never overlap.
+      const current = await tx.get('SELECT COUNT(*) AS count FROM users');
+      if (current.count > 0) {
+        throw new HttpError(409, 'This server already has users. Restore is only available on a new, empty installation.');
+      }
+
+      const counts = {};
+      for (const table of RESTORE_TABLES) {
+        if (!sourceTables.has(table)) {
+          continue;
+        }
+
+        // Only columns that exist on both sides are copied, so backups from other versions still load.
+        const targetColumns = new Set((await tx.all(`PRAGMA table_info(${table})`)).map((column) => column.name));
+        const columns = (await sqliteAll(source, `PRAGMA table_info(${table})`))
+          .map((column) => column.name)
+          .filter((name) => targetColumns.has(name));
+        if (!columns.length) {
+          continue;
+        }
+
+        const quoted = columns.map((name) => `"${name}"`).join(', ');
+        const rows = await sqliteAll(source, `SELECT ${quoted} FROM ${table}`);
+        const insert = `INSERT OR REPLACE INTO ${table} (${quoted}) VALUES (${columns.map(() => '?').join(', ')})`;
+        for (const row of rows) {
+          await tx.run(insert, columns.map((name) => row[name]));
+        }
+        counts[table] = rows.length;
+      }
+
+      const admins = await tx.get('SELECT COUNT(*) AS count FROM users WHERE is_admin = 1');
+      if (!counts.users || !admins.count) {
+        throw new HttpError(400, 'The backup must contain at least one administrator');
+      }
+
+      // The saved SMTP password was encrypted with the old server's key; re-encrypt it with this one.
+      let smtpPasswordRestored = null;
+      const smtpRow = await tx.get("SELECT value FROM settings WHERE key = 'smtp'");
+      if (smtpRow) {
+        try {
+          const stored = JSON.parse(smtpRow.value);
+          if (stored.passEnc) {
+            try {
+              const oldKey = Buffer.from(String(meta.settingsKey || ''), 'hex');
+              stored.passEnc = encryptSecret(decryptSecret(stored.passEnc, oldKey));
+              smtpPasswordRestored = true;
+            } catch {
+              delete stored.passEnc;
+              smtpPasswordRestored = false;
+            }
+            await tx.run("UPDATE settings SET value = ? WHERE key = 'smtp'", [JSON.stringify(stored)]);
+          }
+        } catch {
+          smtpPasswordRestored = false;
+        }
+      }
+
+      return { users: counts.users, accounts: counts.accounts || 0, transactions: counts.transactions || 0, smtpPasswordRestored };
+    });
+  } finally {
+    await closeSqlite(source);
+  }
+}
+
+// Public on purpose, but only works while the server has no users, so a live server can't be overwritten.
+let restoreInProgress = false;
+app.post('/api/restore', express.raw({ type: 'application/octet-stream', limit: '200mb' }), async (req, res) => {
+  if (restoreInProgress) {
+    return res.status(409).json({ error: 'A restore is already running' });
+  }
+
+  restoreInProgress = true;
+  const temp = path.join(dataDir, `restore-${crypto.randomBytes(6).toString('hex')}.tmp.db`);
+  try {
+    if (!allowRequest('restore', req.ip, 10)) {
+      throw new HttpError(429, 'Too many attempts. Please try again later.');
+    }
+
+    const existing = await dbGet('SELECT COUNT(*) AS count FROM users');
+    if (existing.count > 0) {
+      throw new HttpError(409, 'This server already has users. Restore is only available on a new, empty installation.');
+    }
+
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      throw new HttpError(400, 'Choose a backup file to restore');
+    }
+
+    let passphrase = '';
+    try {
+      passphrase = decodeURIComponent(req.get('x-backup-passphrase') || '');
+    } catch {
+      passphrase = '';
+    }
+    if (!passphrase) {
+      throw new HttpError(400, 'Enter the backup passphrase');
+    }
+
+    const { meta, databaseBytes } = openFullBackup(req.body, passphrase);
+    fs.writeFileSync(temp, databaseBytes, { mode: 0o600 });
+    res.json({ success: true, ...(await restoreFromDatabaseFile(temp, meta)) });
+  } catch (error) {
+    sendRouteError(res, error, 'Failed to restore the backup');
+  } finally {
+    restoreInProgress = false;
+    fs.rmSync(temp, { force: true });
+  }
 });
 
 function startBackupSchedule() {

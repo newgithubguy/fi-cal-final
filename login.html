@@ -269,6 +269,17 @@
     .email-section .btn-secondary {
       width: 100%;
     }
+    .restore-section .btn-secondary {
+      width: 100%;
+    }
+    .restore-section .login-form {
+      margin-top: 1rem;
+    }
+    .restore-hint {
+      margin: 0;
+      color: var(--muted);
+      font-size: var(--text-sm);
+    }
 
     @media (max-width: 900px) {
       .login-layout {
@@ -390,6 +401,24 @@
     <div class="form-toggle">
       <span id="toggleText">Don't have an account?</span>
       <a id="toggleLink">Register</a>
+    </div>
+
+    <div id="restoreSection" class="restore-section is-hidden">
+      <div class="email-divider"><span>or</span></div>
+      <button type="button" class="btn-secondary" id="restoreToggleBtn">Restore from a backup</button>
+
+      <form id="restoreForm" class="login-form is-hidden">
+        <p class="restore-hint">Moving from another server? Choose the full backup file (<code>.fcbackup</code>) downloaded from its Admin Console.</p>
+        <div class="form-group">
+          <label for="restoreFile">Backup file</label>
+          <input type="file" id="restoreFile" accept=".fcbackup" required />
+        </div>
+        <div class="form-group">
+          <label for="restorePassphrase">Backup passphrase</label>
+          <input type="password" id="restorePassphrase" required autocomplete="off" />
+        </div>
+        <button type="submit" class="btn-primary" id="restoreSubmitBtn">Restore</button>
+      </form>
     </div>
 
     <div id="emailSection" class="email-section is-hidden">
@@ -829,6 +858,83 @@
     }
 
     initEmailLogin();
+
+    // A brand-new server (no users yet) can be restored from a full backup instead of set up from scratch.
+    const restoreSection = document.getElementById('restoreSection');
+    const restoreToggleBtn = document.getElementById('restoreToggleBtn');
+    const restoreForm = document.getElementById('restoreForm');
+    const restoreFile = document.getElementById('restoreFile');
+    const restorePassphrase = document.getElementById('restorePassphrase');
+    const restoreSubmitBtn = document.getElementById('restoreSubmitBtn');
+
+    async function initRestore() {
+      if (forceAdminMode) {
+        return;
+      }
+
+      await configReady;
+      if (authConfig.needsSetup) {
+        restoreSection.classList.remove('is-hidden');
+      }
+    }
+
+    restoreToggleBtn.addEventListener('click', () => {
+      restoreForm.classList.toggle('is-hidden');
+    });
+
+    restoreForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const file = restoreFile.files[0];
+      if (!file || !restorePassphrase.value) {
+        showError('Choose the backup file and enter its passphrase');
+        return;
+      }
+
+      restoreSubmitBtn.disabled = true;
+      restoreSubmitBtn.textContent = 'Restoring...';
+      hideError();
+
+      try {
+        const response = await fetch(`${API_BASE_URL}/restore`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Backup-Passphrase': encodeURIComponent(restorePassphrase.value)
+          },
+          body: file,
+          credentials: 'include'
+        });
+
+        let data = {};
+        try {
+          data = await response.json();
+        } catch {
+          data = {};
+        }
+
+        if (!response.ok || !data.success) {
+          showError(data.error || (response.status === 413 ? 'That backup file is too large' : 'Restore failed'));
+          return;
+        }
+
+        let message = `Restored ${data.users} user(s), ${data.accounts} account(s) and ${data.transactions} transaction(s).`;
+        if (data.smtpPasswordRestored === false) {
+          message += ' The saved email (SMTP) password could not be restored; enter it again in the Admin Console.';
+        }
+        restoreForm.classList.add('is-hidden');
+        restoreSection.classList.add('is-hidden');
+        showInfo(`${message} Reloading...`);
+        setTimeout(() => window.location.reload(), 2500);
+      } catch (error) {
+        console.error('Restore error:', error);
+        showError('Connection error. Please try again.');
+      } finally {
+        restoreSubmitBtn.disabled = false;
+        restoreSubmitBtn.textContent = 'Restore';
+      }
+    });
+
+    initRestore();
     redeemMagicLink();
   </script>
 </body>

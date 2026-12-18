@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Full backup and restore for moving to a new server.** The Admin Console can download one passphrase-encrypted `.fcbackup` file containing the whole database and the SMTP settings. A brand-new install (no users) shows **Restore from a backup** on the login page; the saved SMTP password is re-encrypted with the new server's key. Restore is refused once any user exists.
+- Redesigned login page with a feature list and calendar preview, a public in-app **What's New** page (`/whats-new.html`), and `USER_GUIDE.md`.
+
 ## 2026-12-13 (v1.7.0)
 
 ### Added

@@ -181,7 +181,7 @@
         </div>
         <p id="backupInfo" class="admin-user-meta"></p>
         <button id="backupNowBtn" type="button" class="graph-link admin-submit-btn">Back up now</button>
-        <p class="admin-user-meta">Backups include every user's data and password hashes. Keep downloaded copies private. They do not include the encryption key file used for the saved SMTP password.</p>
+        <p class="admin-user-meta">Backups include every user's data and password hashes. Keep downloaded copies private. They do not include the encryption key file used for the saved SMTP password, so use <strong>Full backup</strong> below to move to a new server.</p>
       </section>
 
       <section class="admin-panel admin-panel-wide">
@@ -211,6 +211,51 @@
             </tbody>
           </table>
         </div>
+      </section>
+    </section>
+
+    <section class="card admin-layout">
+      <section class="admin-panel">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Move to a new server</p>
+            <h2>Full backup</h2>
+          </div>
+        </div>
+
+        <form id="fullBackupForm" class="admin-form">
+          <label>
+            Passphrase (at least 8 characters)
+            <input id="fullBackupPassphrase" type="password" minlength="8" required autocomplete="new-password" />
+          </label>
+          <label>
+            Confirm passphrase
+            <input id="fullBackupConfirm" type="password" minlength="8" required autocomplete="new-password" />
+          </label>
+          <button type="submit" class="graph-link admin-submit-btn">Download full backup</button>
+        </form>
+      </section>
+
+      <section class="admin-panel admin-panel-wide">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">What it includes</p>
+            <h2>Restore on a new installation</h2>
+          </div>
+        </div>
+
+        <p id="fullBackupMessage" class="admin-message" aria-live="polite"></p>
+
+        <p class="admin-user-meta">
+          One encrypted file with every user, account, transaction, budget and alert setting, plus the SMTP provider settings (the saved SMTP password included).
+          Sign-in sessions are not included, so everyone signs in again after a restore.
+        </p>
+        <ol class="admin-user-meta">
+          <li>Start the new container with an empty data volume and open the login page.</li>
+          <li>Click <strong>Restore from a backup</strong> (shown only while the server has no users).</li>
+          <li>Choose the <code>.fcbackup</code> file, enter the passphrase and click <strong>Restore</strong>.</li>
+        </ol>
+        <p class="admin-user-meta">There is no way to recover a forgotten passphrase. Keep the file private: it contains every user's password hash.</p>
       </section>
     </section>
   </main>

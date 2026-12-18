@@ -147,6 +147,7 @@ Open `index.html` directly in your browser for a basic offline experience (no pe
 
 ### Backups & Data Safety
 - Administrators get automatic database backups (`BACKUP_INTERVAL_HOURS`, default 24, set 0 to turn off; `BACKUP_KEEP`, default 7) stored in `backups/` next to the database, plus **Back up now** and downloads in the Admin Console. Backups include all users' data and password hashes, so keep them private. They do not include `.settings.key`, which encrypts the saved SMTP password.
+- **Moving to a new server:** in the Admin Console, **Full backup** downloads one passphrase-encrypted `.fcbackup` file with every user, account, transaction, budget and alert setting plus the SMTP settings (the saved password included). On a brand-new install with no users, the login page shows **Restore from a backup**; choose the file, enter the passphrase and click **Restore**. Restore is refused once the server has any users, sessions are not carried over, and a forgotten passphrase cannot be recovered.
 - Saving is conflict-aware: if the same data is changed in another window or device, your out-of-date change is not applied; the latest data is loaded instead and you are told.
 - Sessions are stored in the database, so users stay signed in when the server restarts.
 
