@@ -14,6 +14,10 @@
 **Sidebar:**
 - Regular accounts show today's balance, with a **Net worth (today)** total above the account list.
 
+**Backup & Restore:**
+- **Full backup and restore for moving to a new server.** The Admin Console can download one passphrase-encrypted backup file with the whole database and SMTP settings, and a brand-new install can restore from it on the login page.
+- Redesigned login page with a feature list and calendar preview.
+
 **Fix:**
 - The Negative Balance Warning no longer shows negative days that have already passed.
 
