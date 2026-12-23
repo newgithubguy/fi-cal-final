@@ -166,9 +166,12 @@ function isPaidOccurrence(item) {
 }
 
 function isOverdueBill(item, todayKey = toDateKey(new Date())) {
+  // Overdue only applies within the current month: unpaid bills from earlier
+  // months no longer flag as overdue once the month rolls over.
   return Number(item?.amount) < 0
     && !item.linkedTransactionId
     && item.date < todayKey
+    && String(item.date || '').slice(0, 7) === todayKey.slice(0, 7)
     && !isPaidOccurrence(item);
 }
 
@@ -190,8 +193,7 @@ function getBillsSummary() {
   const weekEnd = new Date(today);
   weekEnd.setDate(weekEnd.getDate() + 7);
   const weekEndKey = toDateKey(weekEnd);
-  const lookback = new Date(today);
-  lookback.setFullYear(lookback.getFullYear() - 1);
+  const lookback = new Date(today.getFullYear(), today.getMonth(), 1);
 
   let overdueCount = 0;
   let overdueTotal = 0;
