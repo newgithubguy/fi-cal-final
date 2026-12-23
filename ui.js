@@ -24,7 +24,7 @@
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('focusable', 'false');
     const use = document.createElementNS(SVG_NS, 'use');
-    use.setAttribute('href', `icons.svg#${name}`);
+    use.setAttribute('href', `icons.svg?v=1.8.9#${name}`);
     svg.appendChild(use);
     return svg;
   }

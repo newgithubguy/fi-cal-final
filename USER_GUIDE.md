@@ -170,7 +170,11 @@ A matching transaction with the opposite amount is created in the other account.
 - Each day shows that day's change, with the running balance beneath it. Days that end below zero have a soft red tint.
 - Click a day to select it. Its transactions (including recurring ones) appear in the **Highlighted Day** panel, and the date is prefilled in the form.
 - Use the arrows or the **Year** and **Month** selectors to move between months.
-- **Negative Balance Warning** shows the first day your balance drops below zero. Click it to jump to that day. It reads **None** when no negative balance is projected.
+- **Negative Balance Warning** shows the first upcoming day your balance drops below zero. Click it to jump to that day. It reads **None** when no negative balance is projected; negative days already past do not keep showing.
+- **Safe to Spend (60 days)** shows the lowest projected balance over the next 60 days and the day it happens. When it is positive, that amount could be spent today without the projection dropping below zero in that window. Click it to jump to the low day.
+- **What-if** (top of the calendar) tests a hypothetical expense or income without saving it, showing the balance and 60-day low before/after and whether it would go negative. **Subscriptions** lists all recurring expenses with monthly/yearly costs and next due dates. The sidebar shows each regular account's balance today and a **Net worth (today)** total.
+- **Mark paid** on a transaction checks off that occurrence (income reads **Mark received**). Paid items get a green Paid badge; unpaid bills past their date get a red Overdue badge and a red marker on the calendar day, and the Current Account header summarizes overdue and next-7-days bills. Each month of a recurring bill is checked off separately.
+- **Budget / Goal accounts** show a filling icon and progress in the sidebar. With a target date, the header also shows whether scheduled deposits are on track or the extra amount needed per month, two weeks, or week; **Auto-transfer** there creates that recurring transfer from another account.
 - The right-hand panels list the previous, current and following month. Click a row to jump to that date.
 
 ## 9. Find, edit and remove transactions

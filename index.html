@@ -6,8 +6,8 @@
   <title>Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.7.0" />
-  <script src="ui.js?v=1.7.0"></script>
+  <link rel="stylesheet" href="styles.css?v=1.8.9" />
+  <script src="ui.js?v=1.8.9"></script>
 </head>
 <body class="dashboard-page">
   <aside class="accounts-sidebar">
@@ -17,6 +17,7 @@
       <button id="managePayeesBtn" type="button" class="manage-payees-btn" title="Manage merchants, descriptions, and amounts" aria-label="Manage merchants, descriptions, and amounts"><svg class="icon" aria-hidden="true"><use href="icons.svg#file-text"></use></svg></button>
       <button id="settingsBtn" type="button" class="settings-btn" title="Settings" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="icons.svg#settings"></use></svg></button>
     </div>
+    <div id="netWorthSummary" class="net-worth-summary" aria-live="polite"></div>
     <ul id="accountsList" class="accounts-list"></ul>
 
     <section class="sidebar-notepad" data-panel-id="recent" aria-label="Recent manual transactions">
@@ -156,6 +157,8 @@
           <strong id="currentAccountDisplay">No account selected</strong>
         </div>
         <div class="top-links-group">
+          <button id="whatIfBtn" type="button" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#target"></use></svg>What-if</button>
+          <button id="subscriptionsBtn" type="button" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#refresh"></use></svg>Subscriptions</button>
           <a href="graph.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#bar-chart"></use></svg>Graph</a>
           <a href="categories.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#pie-chart"></use></svg>Categories</a>
           <a href="profile.html" class="graph-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#user"></use></svg>Profile</a>
@@ -184,6 +187,10 @@
         <button id="firstNegativeBalanceBtn" type="button" class="stat stat-link stat-negative-warning is-disabled" aria-disabled="true">
           <span class="label">Negative Balance Warning</span>
           <strong id="firstNegativeBalanceDisplay">None</strong>
+        </button>
+        <button id="lowestAheadBtn" type="button" class="stat stat-link stat-lowest-ahead" title="Lowest projected balance in the next 60 days">
+          <span class="label">Safe to Spend (60 days)</span>
+          <strong id="lowestAheadDisplay">$0.00</strong>
         </button>
       </div>
 
@@ -569,6 +576,6 @@
     </section>
   </div>
 
-  <script src="app.js?v=1.7.0"></script>
+  <script src="app.js?v=1.8.9"></script>
 </body>
 </html>

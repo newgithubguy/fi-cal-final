@@ -26,6 +26,8 @@
   --text: #183038;
   --muted: #4f635b;
   --good: #2f7458;
+  --on-good: #ffffff;
+  --on-bad: #ffffff;
   --bad: #a63e36;
   --warn: #e0a526;
   --accent: #dea94a;
@@ -70,6 +72,8 @@
   --text: #e8efe9;
   --muted: #a6bbb3;
   --good: #5fc79b;
+  --on-good: #10231b;
+  --on-bad: #331512;
   --bad: #ff8f82;
   --warn: #f0b948;
   --accent: #e0ae52;
@@ -294,6 +298,46 @@ body.dashboard-page.right-panel-hidden {
   background: var(--border);
 }
 
+.net-worth-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 12px 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.net-worth-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.net-worth-value {
+  font-size: 22px;
+  line-height: 1.15;
+}
+
+.net-worth-detail {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.account-balance-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.account-item.active .account-balance-text {
+  color: inherit;
+  opacity: 0.85;
+}
+
 .accounts-list {
   list-style: none;
   padding: 0;
@@ -362,6 +406,242 @@ body.dashboard-page.right-panel-hidden {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.account-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.account-main .account-name {
+  flex: none;
+}
+
+/* Budget / Goal accounts: the type icon sits in a circle that fills from
+   the bottom as the balance approaches the target. */
+.account-item.goal-account {
+  padding: 10px 12px;
+  gap: 6px;
+}
+.goal-icon-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--accent-border);
+  background: var(--surface);
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-text);
+}
+
+.goal-icon-stack {
+  position: relative;
+  width: 27px;
+  height: 27px;
+  flex-shrink: 0;
+}
+
+.goal-icon-wrap .goal-icon {
+  position: absolute;
+  inset: 0;
+  width: 27px;
+  height: 27px;
+}
+
+.goal-icon-wrap .goal-icon-outline {
+  color: var(--muted);
+  opacity: 0.55;
+}
+
+/* Solid copy of the icon, clipped to the fill level from the bottom. */
+.goal-icon-wrap .goal-icon-filled {
+  color: var(--good);
+  fill: currentColor;
+  stroke: var(--good);
+  transition: clip-path 0.4s ease;
+}
+
+.goal-complete .goal-icon-filled {
+  color: var(--good);
+}
+
+.goal-complete .goal-icon-wrap {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.goal-progress-text {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-item.active .goal-progress-text {
+  color: inherit;
+  opacity: 0.85;
+}
+
+.goal-track {
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.goal-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.4s ease;
+}
+
+.goal-complete .goal-fill {
+  background: var(--good);
+}
+
+/* Budget / Goal create & edit modal */
+.goal-account-content {
+  max-width: 460px;
+  max-height: 90vh;
+  overflow-y: auto;
+  text-align: left;
+}
+
+.goal-type-toggle {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.goal-type-toggle button {
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 2px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.goal-type-toggle button.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.goal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.goal-field input,
+.goal-field select {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.goal-field-label {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.goal-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.goal-type-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 6px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.goal-type-option:hover {
+  border-color: var(--accent-border);
+}
+
+.goal-type-option.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.goal-type-option .goal-type-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.goal-hint {
+  margin: 0 0 14px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.goal-plan-hint {
+  margin: 0 0 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.goal-plan-hint:empty {
+  display: none;
+}
+
+.goal-error {
+  margin: 0 0 10px 0;
+  min-height: 1em;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bad);
+}
+
+.goal-account-content .btn-primary {
+  padding: 10px 18px;
+  border-radius: 8px;
+  border: none;
+  background: var(--brand);
+  color: var(--brand-contrast);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.goal-account-content .btn-primary:hover {
+  background: var(--brand-hover);
 }
 
 .delete-account-btn {
@@ -699,9 +979,10 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .current-account-inline {
-  flex: 0 1 220px;
-  min-width: 160px;
-  padding: 8px 10px;
+  flex: 1 1 440px;
+  max-width: 780px;
+  min-width: 260px;
+  padding: 8px 14px;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -711,6 +992,54 @@ body.dashboard-page.right-panel-hidden {
 .current-account-inline.has-account-color {
   border-color: var(--account-color);
   background: var(--account-color-soft);
+}
+
+#currentAccountDisplay {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+#currentAccountDisplay .goal-icon-wrap {
+  width: 30px;
+  height: 30px;
+}
+
+#currentAccountDisplay .goal-icon-stack,
+#currentAccountDisplay .goal-icon-wrap .goal-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.current-account-goal-progress {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.current-account-goal-plan {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.goal-auto-transfer-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-border);
+  background: var(--surface);
+  color: var(--accent-text);
+  cursor: pointer;
+}
+
+.goal-auto-transfer-btn:hover {
+  background: var(--surface-alt);
 }
 
 .month-nav-btn {
@@ -778,7 +1107,7 @@ body.dashboard-page.right-panel-hidden {
 .summary-row {
   margin-top: 12px;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -804,6 +1133,11 @@ body.dashboard-page.right-panel-hidden {
 
 .stat-negative-warning {
   grid-column: 5;
+  grid-row: 1;
+}
+
+.stat-lowest-ahead {
+  grid-column: 6;
   grid-row: 1;
 }
 
@@ -1530,7 +1864,7 @@ body.dashboard-page.right-panel-hidden {
   border-radius: 8px;
   padding: 10px;
   display: grid;
-  grid-template-columns: 90px 120px 100px 1fr 1fr 100px auto auto;
+  grid-template-columns: 90px 120px 100px 1fr 1fr 100px auto auto auto;
   gap: 8px;
   align-items: center;
 }
@@ -1563,12 +1897,86 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .remove-btn,
-.edit-btn {
+.edit-btn,
+.paid-btn {
   border: 1px solid var(--border);
   border-radius: 6px;
   padding: 4px 8px;
   cursor: pointer;
   background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  white-space: nowrap;
+}
+
+.paid-btn:hover {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.paid-btn.is-paid {
+  background: var(--good);
+  border-color: var(--good);
+  color: var(--on-good);
+  font-weight: 700;
+}
+
+.transaction-list li.is-paid {
+  opacity: 0.72;
+}
+
+.transaction-list li.is-overdue {
+  border-color: var(--bad);
+}
+
+.paid-badge,
+.overdue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.paid-badge {
+  background: var(--good);
+  color: var(--on-good);
+}
+
+.paid-badge .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.overdue-badge {
+  background: var(--bad);
+  color: var(--on-bad);
+}
+
+.overdue-bill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: var(--bad);
+  color: var(--on-bad);
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+.current-account-bills {
+  flex-basis: 100%;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--bad);
 }
 
 .edit-btn {
@@ -2156,6 +2564,93 @@ body.dashboard-page.right-panel-hidden {
 
 .graph-link:hover {
   background: var(--accent-strong);
+}
+
+button.graph-link {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.whatif-result {
+  margin: 0 0 14px 0;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  font-size: 14px;
+}
+
+.whatif-result p {
+  margin: 0 0 6px 0;
+}
+
+.whatif-result p:last-child {
+  margin-bottom: 0;
+  font-weight: 700;
+}
+
+.whatif-result.is-good {
+  border-color: var(--good);
+}
+
+.whatif-result.is-good p:last-child {
+  color: var(--good);
+}
+
+.whatif-result.is-warn {
+  border-color: var(--warn);
+}
+
+.whatif-result.is-bad {
+  border-color: var(--bad);
+}
+
+.whatif-result.is-bad p:last-child {
+  color: var(--bad);
+}
+
+.subscriptions-content {
+  max-width: 640px;
+  width: min(640px, calc(100vw - 32px));
+}
+
+.subscriptions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 55vh;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+
+.subscription-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+
+.subscription-main,
+.subscription-cost {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.subscription-cost {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.subscription-detail {
+  font-size: 12px;
+  color: var(--muted);
 }
 
 .graph-link[hidden] {
@@ -2848,7 +3343,8 @@ body.dashboard-page.right-panel-hidden {
   .stat-month-change,
   .stat-end-month,
   .stat-end-year,
-  .stat-negative-warning {
+  .stat-negative-warning,
+  .stat-lowest-ahead {
     grid-column: auto;
     grid-row: auto;
   }

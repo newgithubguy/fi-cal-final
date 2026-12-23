@@ -3,6 +3,334 @@ const IMPORT_NO_VALID_ROWS_MESSAGE = "No valid transactions found in the CSV fil
 const IMPORT_READ_ERROR_MESSAGE = "Could not import this CSV file.";
 const TOAST_DURATION_MS = 3000;
 
+// Budget / Goal account types. Every type has its own icon (in icons.svg);
+// the icon is shown in the type picker and on the account in the sidebar,
+// where it fills up as the balance approaches the target.
+const GOAL_TYPES = [
+  { id: "savings", label: "Savings", icon: "piggy-bank" },
+  { id: "vacation", label: "Vacation", icon: "plane" },
+  { id: "car", label: "Car", icon: "car" },
+  { id: "home", label: "Home", icon: "home" },
+  { id: "emergency", label: "Emergency fund", icon: "shield" },
+  { id: "debt", label: "Debt payoff", icon: "credit-card" },
+  { id: "budget", label: "Budget envelope", icon: "wallet" },
+  { id: "education", label: "Education", icon: "graduation-cap" },
+  { id: "gift", label: "Gift", icon: "gift" },
+  { id: "custom", label: "Custom goal", icon: "target" }
+];
+
+function goalTypeInfo(goalType) {
+  return GOAL_TYPES.find((type) => type.id === goalType) || GOAL_TYPES[GOAL_TYPES.length - 1];
+}
+
+function isGoalAccount(account) {
+  return account?.accountType === "goal" && Number(account.goalTarget) > 0;
+}
+
+// The date goal progress is shown as of, following the calendar: the day
+// the user clicked when it is in the month being viewed, otherwise the end
+// of the month being viewed. So clicking further down the calendar (a later
+// day, or paging to later months) shows how full the goal will be by then,
+// counting scheduled and recurring deposits up to that date.
+function getGoalReferenceDateKey() {
+  const todayKey = toDateKey(new Date());
+  try {
+    if (!currentMonth) return todayKey;
+    const viewedMonthKey = toDateKey(currentMonth).slice(0, 7);
+    if (selectedDateKey && selectedDateKey.slice(0, 7) === viewedMonthKey) {
+      return selectedDateKey;
+    }
+    const endOfViewedMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0);
+    return toDateKey(endOfViewedMonth);
+  } catch {
+    return todayKey;
+  }
+}
+
+function formatGoalAsOf(dateKey) {
+  if (!dateKey || dateKey === toDateKey(new Date())) return "";
+  const date = new Date(`${dateKey}T00:00:00`);
+  const label = date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  return dateKey > toDateKey(new Date()) ? `by ${label}` : `as of ${label}`;
+}
+
+// Saved amount for a goal account as of a date: every transaction dated on
+// or before it counts (recurring ones once per occurrence), so transfers in
+// and income raise it, spending or transfers out lower it.
+function getAccountBalance(account, asOfKey = toDateKey(new Date())) {
+  let balance = 0;
+  for (const txn of account?.transactions || []) {
+    if (txn.isRecurringInstance || !txn.date) continue;
+    const amount = Number(txn.amount || 0);
+    if (!txn.recurrence || txn.recurrence === "one-time") {
+      if (txn.date <= asOfKey) balance += amount;
+      continue;
+    }
+    const excludedDates = new Set(txn.excludedDates || []);
+    const anchorDay = new Date(`${txn.date}T00:00:00`).getDate();
+    let occurrence = txn.date;
+    for (let guard = 0; guard < 10000 && occurrence && occurrence <= asOfKey; guard += 1) {
+      if (txn.recurrenceEndDate && occurrence > txn.recurrenceEndDate) break;
+      if (!excludedDates.has(occurrence)) balance += amount;
+      occurrence = getNextRecurrenceDate(occurrence, txn.recurrence, anchorDay);
+    }
+  }
+  return balance;
+}
+
+function getGoalProgress(account, asOfKey = getGoalReferenceDateKey()) {
+  const target = Number(account?.goalTarget) || 0;
+  const saved = getAccountBalance(account, asOfKey);
+  const percent = target > 0 ? (saved / target) * 100 : 0;
+  return {
+    saved,
+    target,
+    percent,
+    fillPercent: Math.min(100, Math.max(0, percent)),
+    asOfKey,
+    asOfLabel: formatGoalAsOf(asOfKey)
+  };
+}
+
+// How many contribution dates fall from startKey through endKey inclusive
+// for a recurrence, assuming the first contribution is on startKey.
+function countContributionDates(startKey, endKey, recurrence) {
+  if (!startKey || !endKey || endKey < startKey) return 0;
+  const anchorDay = new Date(`${startKey}T00:00:00`).getDate();
+  let count = 0;
+  let occurrence = startKey;
+  while (occurrence && occurrence <= endKey && count < 10000) {
+    count += 1;
+    occurrence = getNextRecurrenceDate(occurrence, recurrence, anchorDay);
+  }
+  return count;
+}
+
+function ceilToCent(value) {
+  return Math.ceil(value * 100) / 100;
+}
+
+// Contribution plan for a goal: what is saved today, what scheduled
+// deposits already project by the target date, the shortfall, and the
+// extra amount per week / two weeks / month that would close it.
+function getGoalPlan(account, overrides = {}) {
+  const target = Number(overrides.target ?? account?.goalTarget) || 0;
+  const targetDate = overrides.targetDate !== undefined ? overrides.targetDate : (account?.goalTargetDate || null);
+  const todayKey = toDateKey(new Date());
+  const saved = overrides.saved !== undefined ? overrides.saved : getAccountBalance(account, todayKey);
+  const projected = overrides.projected !== undefined
+    ? overrides.projected
+    : (targetDate ? getAccountBalance(account, targetDate) : saved);
+  const remaining = Math.max(0, target - saved);
+  const shortfall = Math.max(0, target - projected);
+
+  let status = "behind";
+  if (target > 0 && saved >= target) status = "reached";
+  else if (!targetDate) status = "no-date";
+  else if (projected >= target) status = "on-track";
+  else if (targetDate < todayKey) status = "overdue";
+
+  const per = {};
+  for (const recurrence of ["weekly", "bi-weekly", "monthly"]) {
+    const count = targetDate && targetDate >= todayKey
+      ? countContributionDates(todayKey, targetDate, recurrence)
+      : 0;
+    per[recurrence] = count > 0 && shortfall > 0 ? ceilToCent(shortfall / count) : 0;
+  }
+
+  return { target, targetDate, todayKey, saved, projected, remaining, shortfall, status, per };
+}
+
+function formatGoalPlanText(plan) {
+  if (!plan || plan.target <= 0) return "";
+  const dateLabel = plan.targetDate
+    ? new Date(`${plan.targetDate}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+    : "";
+  if (plan.status === "reached") return "Goal reached.";
+  if (plan.status === "no-date") {
+    return `${formatCurrency(plan.remaining)} to go — add a target date to see a contribution plan.`;
+  }
+  if (plan.status === "on-track") {
+    return `On track for ${dateLabel} — scheduled deposits reach ${formatCurrency(plan.projected)}.`;
+  }
+  if (plan.status === "overdue") {
+    return `Target date ${dateLabel} has passed with ${formatCurrency(plan.shortfall)} still to go.`;
+  }
+  return `${formatCurrency(plan.shortfall)} short by ${dateLabel} — add ${formatCurrency(plan.per.monthly)}/month, ${formatCurrency(plan.per["bi-weekly"])}/2 weeks, or ${formatCurrency(plan.per.weekly)}/week.`;
+}
+
+// Bill paid checkoff: paidDates on the base transaction lists the
+// occurrence dates marked paid (one-time transactions use their own date).
+function isPaidOccurrence(item) {
+  return Array.isArray(item?.paidDates) && item.paidDates.includes(item.date);
+}
+
+function isOverdueBill(item, todayKey = toDateKey(new Date())) {
+  return Number(item?.amount) < 0
+    && !item.linkedTransactionId
+    && item.date < todayKey
+    && !isPaidOccurrence(item);
+}
+
+function togglePaidDate(txn, dateKey) {
+  if (!Array.isArray(txn.paidDates)) txn.paidDates = [];
+  const index = txn.paidDates.indexOf(dateKey);
+  if (index >= 0) txn.paidDates.splice(index, 1);
+  else txn.paidDates.push(dateKey);
+  txn.paidDates.sort();
+  return index < 0;
+}
+
+// Unpaid bills summary for the active account: overdue count/total and
+// what is due in the next 7 days. Transfers are not bills.
+function getBillsSummary() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayKey = toDateKey(today);
+  const weekEnd = new Date(today);
+  weekEnd.setDate(weekEnd.getDate() + 7);
+  const weekEndKey = toDateKey(weekEnd);
+  const lookback = new Date(today);
+  lookback.setFullYear(lookback.getFullYear() - 1);
+
+  let overdueCount = 0;
+  let overdueTotal = 0;
+  let dueSoonCount = 0;
+  let dueSoonTotal = 0;
+  for (const item of expandRecurringTransactions(lookback, weekEnd)) {
+    if (Number(item.amount) >= 0 || item.linkedTransactionId || isPaidOccurrence(item)) continue;
+    if (item.date < todayKey) {
+      overdueCount += 1;
+      overdueTotal += Math.abs(item.amount);
+    } else if (item.date <= weekEndKey) {
+      dueSoonCount += 1;
+      dueSoonTotal += Math.abs(item.amount);
+    }
+  }
+  return { overdueCount, overdueTotal, dueSoonCount, dueSoonTotal };
+}
+
+function formatBillsSummaryText(summary) {
+  const parts = [];
+  if (summary.overdueCount > 0) {
+    parts.push(`${summary.overdueCount} overdue bill${summary.overdueCount === 1 ? '' : 's'} (${formatCurrency(summary.overdueTotal)})`);
+  }
+  if (summary.dueSoonCount > 0) {
+    parts.push(`${formatCurrency(summary.dueSoonTotal)} in bills due in the next 7 days`);
+  }
+  return parts.join(' · ');
+}
+
+// What-if simulation: project the active account with one hypothetical
+// transaction added, without saving anything.
+function simulateWhatIf(signedAmount, dateKey) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayKey = toDateKey(today);
+  const horizonEnd = new Date(today);
+  horizonEnd.setDate(horizonEnd.getDate() + 365);
+  const totals = getDailyTotalsMapForRange(today, horizonEnd);
+
+  function scan(withWhatIf) {
+    let running = getBalanceBefore(todayKey);
+    let lowest60 = null;
+    let firstNegative = null;
+    for (let day = new Date(today); day <= horizonEnd; day.setDate(day.getDate() + 1)) {
+      const key = toDateKey(day);
+      running += totals.get(key) || 0;
+      if (withWhatIf && key === dateKey) running += signedAmount;
+      const offset = Math.round((day - today) / 86400000);
+      if (offset <= 60 && (!lowest60 || running < lowest60.balance)) {
+        lowest60 = { dateKey: key, balance: running };
+      }
+      if (!firstNegative && running < 0) {
+        firstNegative = { dateKey: key, balance: running };
+      }
+    }
+    return { lowest60, firstNegative };
+  }
+
+  const dayAfter = new Date(`${dateKey}T00:00:00`);
+  dayAfter.setDate(dayAfter.getDate() + 1);
+  const balanceOnDateBefore = getBalanceBefore(toDateKey(dayAfter));
+  const balanceOnDateAfter = balanceOnDateBefore + (dateKey >= todayKey ? signedAmount : 0);
+  const before = scan(false);
+  const after = scan(true);
+  return {
+    todayKey,
+    balanceOnDateBefore,
+    balanceOnDateAfter,
+    lowestBefore: before.lowest60,
+    lowestAfter: after.lowest60,
+    firstNegativeBefore: before.firstNegative,
+    firstNegativeAfter: after.firstNegative,
+    causesNegative: Boolean(after.firstNegative)
+      && (!before.firstNegative || after.firstNegative.dateKey < before.firstNegative.dateKey)
+  };
+}
+
+// Recurring expenses across all accounts, as a subscriptions list.
+const SUBSCRIPTION_MONTHLY_FACTOR = {
+  daily: 365 / 12,
+  weekly: 52 / 12,
+  'bi-weekly': 26 / 12,
+  monthly: 1,
+  quarterly: 1 / 3,
+  yearly: 1 / 12
+};
+
+function nextOccurrenceOnOrAfter(txn, fromKey) {
+  const recurring = txn.recurrence && txn.recurrence !== 'one-time';
+  const moveWeekend = normalizeMoveWeekendToFriday(txn.moveWeekendToFriday) && recurring;
+  const excluded = new Set(txn.excludedDates || []);
+  const display = (key) => (moveWeekend ? moveDateToFridayIfWeekend(key) : key);
+  if (!recurring) {
+    const key = display(txn.date);
+    return key >= fromKey && !excluded.has(key) ? key : null;
+  }
+  const anchorDay = new Date(`${txn.date}T00:00:00`).getDate();
+  let current = txn.date;
+  for (let guard = 0; guard < 20000 && current; guard += 1) {
+    if (txn.recurrenceEndDate && current > txn.recurrenceEndDate) return null;
+    const key = display(current);
+    if (key >= fromKey && !excluded.has(key) && !excluded.has(current)) return key;
+    current = getNextRecurrenceDate(current, txn.recurrence, anchorDay);
+  }
+  return null;
+}
+
+function getSubscriptions() {
+  const todayKey = toDateKey(new Date());
+  const subs = [];
+  for (const account of accounts) {
+    const sourceTxns = account.id === activeAccountId ? transactions : (account.transactions || []);
+    for (const txn of sourceTxns) {
+      if (!txn.recurrence || txn.recurrence === 'one-time') continue;
+      if (Number(txn.amount) >= 0 || txn.linkedTransactionId) continue;
+      if (txn.recurrenceEndDate && txn.recurrenceEndDate < todayKey) continue;
+      const factor = SUBSCRIPTION_MONTHLY_FACTOR[txn.recurrence];
+      if (!factor) continue;
+      const monthly = Math.abs(Number(txn.amount)) * factor;
+      subs.push({
+        accountName: account.name,
+        description: txn.description,
+        payee: txn.payee || '',
+        amount: Math.abs(Number(txn.amount)),
+        recurrence: txn.recurrence,
+        monthly,
+        yearly: monthly * 12,
+        nextDue: nextOccurrenceOnOrAfter(txn, todayKey)
+      });
+    }
+  }
+  subs.sort((a, b) => b.monthly - a.monthly);
+  return {
+    subs,
+    monthlyTotal: subs.reduce((sum, sub) => sum + sub.monthly, 0),
+    yearlyTotal: subs.reduce((sum, sub) => sum + sub.yearly, 0)
+  };
+}
+
 function generateUuid() {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -51,6 +379,8 @@ const endBalanceDisplay = document.getElementById("endBalanceDisplay");
 const endOfYearBalanceDisplay = document.getElementById("endOfYearBalanceDisplay");
 const firstNegativeBalanceBtn = document.getElementById("firstNegativeBalanceBtn");
 const firstNegativeBalanceDisplay = document.getElementById("firstNegativeBalanceDisplay");
+const lowestAheadBtn = document.getElementById("lowestAheadBtn");
+const lowestAheadDisplay = document.getElementById("lowestAheadDisplay");
 const startingBalanceDisplay = document.getElementById("startingBalanceDisplay");
 const calendarWorkspace = document.getElementById("calendarWorkspace");
 const workspacePanels = document.getElementById("workspacePanels");
@@ -123,7 +453,7 @@ const editTransferAccountLabel = document.getElementById("editTransferAccountLab
 const calculatorDisplay = document.getElementById("calculatorDisplay");
 const calculatorKeys = document.getElementById("calculatorKeys");
 const calculatorBody = document.getElementById("calculatorBody");
-const graphLink = document.querySelector(".graph-link");
+const graphLink = document.querySelector('a.graph-link[href="graph.html"]');
 const PANEL_LAYOUT_STORAGE_KEY = "finance-calendar-panel-layout";
 const RIGHT_PANEL_VISIBILITY_KEY = "finance-calendar-right-panel-visible";
 const MANUAL_TRANSACTION_NOTEPAD_KEY = "finance-calendar-manual-transactions-notepad";
@@ -605,6 +935,16 @@ document.getElementById("nextMonth").addEventListener("click", () => {
 
 if (addAccountBtn) {
   addAccountBtn.addEventListener("click", addAccount);
+}
+
+const whatIfBtn = document.getElementById("whatIfBtn");
+if (whatIfBtn) {
+  whatIfBtn.addEventListener("click", openWhatIfModal);
+}
+
+const subscriptionsBtn = document.getElementById("subscriptionsBtn");
+if (subscriptionsBtn) {
+  subscriptionsBtn.addEventListener("click", openSubscriptionsModal);
 }
 
 // Logout button
@@ -1811,6 +2151,7 @@ function loadTransactions() {
         recurrence: entry.recurrence || 'one-time',
         moveWeekendToFriday: normalizeMoveWeekendToFriday(entry.moveWeekendToFriday),
         excludedDates: Array.isArray(entry.excludedDates) ? entry.excludedDates : [],
+        paidDates: Array.isArray(entry.paidDates) ? entry.paidDates : [],
         recurrenceEndDate: typeof entry.recurrenceEndDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(entry.recurrenceEndDate)
           ? entry.recurrenceEndDate
           : null,
@@ -1869,6 +2210,7 @@ function canonicalTransactionsSnapshot(list) {
         color: normalizeTransactionColor(txn.color),
         recurrence: txn.recurrence || 'one-time',
         excludedDates: Array.isArray(txn.excludedDates) ? [...txn.excludedDates].sort() : [],
+        paidDates: Array.isArray(txn.paidDates) ? [...txn.paidDates].sort() : [],
         recurrenceEndDate: txn.recurrenceEndDate || null,
         moveWeekendToFriday: txn.moveWeekendToFriday === true,
         linkedTransactionId: txn.linkedTransactionId || null,
@@ -1879,7 +2221,15 @@ function canonicalTransactionsSnapshot(list) {
 }
 
 function getAccountMetaSnapshot() {
-  return JSON.stringify(accounts.map((account) => [account.id, account.name, account.color || null]));
+  return JSON.stringify(accounts.map((account) => [
+    account.id,
+    account.name,
+    account.color || null,
+    account.accountType || "regular",
+    account.goalType || null,
+    account.goalTarget ?? null,
+    account.goalTargetDate || null
+  ]));
 }
 
 function rememberSavedAccounts() {
@@ -1919,7 +2269,15 @@ function saveAccountsToAPI() {
   const run = async () => {
     const pendingSnapshots = {};
     const payload = accounts.map((account) => {
-      const entry = { id: account.id, name: account.name, color: account.color || null };
+      const entry = {
+        id: account.id,
+        name: account.name,
+        color: account.color || null,
+        accountType: account.accountType || "regular",
+        goalType: account.goalType || null,
+        goalTarget: account.goalTarget ?? null,
+        goalTargetDate: account.goalTargetDate || null
+      };
       const snapshot = canonicalTransactionsSnapshot(account.transactions);
       if (savedTransactionSnapshots[account.id] !== snapshot) {
         entry.transactions = (account.transactions || []).filter((txn) => !txn.isRecurringInstance);
@@ -2805,11 +3163,21 @@ function getDailyTotalsMapForRange(startDate, endDate) {
 function getFirstNegativeBalancePointForYear(year) {
   const yearStart = new Date(year, 0, 1);
   const yearEnd = new Date(year, 11, 31);
-  const yearStartKey = toDateKey(yearStart);
-  const yearTotals = getDailyTotalsMapForRange(yearStart, yearEnd);
-  let runningBalance = getBalanceBefore(yearStartKey);
+  // The warning is forward-looking: a negative day that has already passed
+  // (and recovered) should not keep displaying. Start scanning today, or
+  // Jan 1 when viewing a future year; a past year never warns. If the
+  // balance is still negative today, today is the warning day.
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const scanStart = yearStart > today ? yearStart : today;
+  if (scanStart > yearEnd) {
+    return null;
+  }
+  const scanStartKey = toDateKey(scanStart);
+  const yearTotals = getDailyTotalsMapForRange(scanStart, yearEnd);
+  let runningBalance = getBalanceBefore(scanStartKey);
 
-  for (let day = new Date(yearStart); day <= yearEnd; day.setDate(day.getDate() + 1)) {
+  for (let day = new Date(scanStart); day <= yearEnd; day.setDate(day.getDate() + 1)) {
     const dateKey = toDateKey(day);
     runningBalance += yearTotals.get(dateKey) || 0;
 
@@ -2822,6 +3190,33 @@ function getFirstNegativeBalancePointForYear(year) {
   }
 
   return null;
+}
+
+// Lowest projected end-of-day balance from today through the next `days`
+// days. When it is positive, that amount is what could be spent today
+// without the projected balance dropping below zero in that window.
+function getLowestBalanceAhead(days = 60) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const end = new Date(today);
+  end.setDate(end.getDate() + days);
+  const totals = getDailyTotalsMapForRange(today, end);
+  let runningBalance = getBalanceBefore(toDateKey(today));
+  let lowest = null;
+
+  for (let day = new Date(today); day <= end; day.setDate(day.getDate() + 1)) {
+    const dateKey = toDateKey(day);
+    runningBalance += totals.get(dateKey) || 0;
+    if (!lowest || runningBalance < lowest.balance) {
+      lowest = {
+        dateKey,
+        balance: runningBalance,
+        dayLabel: day.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+      };
+    }
+  }
+
+  return lowest;
 }
 
 function getBalanceBefore(dateKey) {
@@ -2881,6 +3276,13 @@ function renderCalendar() {
   const gridStart = new Date(year, month, 1 - startOffset);
   const dailyTotals = getDailyTotalsMap();
   const todayKey = toDateKey(new Date());
+  const gridEnd = new Date(gridStart);
+  gridEnd.setDate(gridEnd.getDate() + 41);
+  const overdueBillDates = new Set(
+    expandRecurringTransactions(gridStart, gridEnd)
+      .filter((item) => isOverdueBill(item, todayKey))
+      .map((item) => item.date)
+  );
 
   calendarGrid.innerHTML = "";
 
@@ -2935,6 +3337,14 @@ function renderCalendar() {
     const dayNum = document.createElement("div");
     dayNum.className = "day-number";
     dayNum.textContent = String(date.getDate());
+    if (overdueBillDates.has(dateKey)) {
+      day.classList.add("has-overdue-bill");
+      const badge = document.createElement("span");
+      badge.className = "overdue-bill-badge";
+      badge.textContent = "!";
+      badge.title = "Overdue unpaid bill";
+      dayNum.appendChild(badge);
+    }
 
     const dayBalance = isCurrentMonth ? runningBalance : getBalanceBefore(dateKey) + dayAmount;
 
@@ -2953,7 +3363,44 @@ function renderCalendar() {
   monthChangeDisplay.textContent = formatCurrency(monthChange);
   if (currentAccountDisplay) {
     const activeAccount = accounts.find((acc) => acc.id === activeAccountId) || accounts[0];
-    currentAccountDisplay.textContent = activeAccount ? activeAccount.name : "No account selected";
+    if (activeAccount && isGoalAccount(activeAccount)) {
+      const progress = getGoalProgress(activeAccount);
+      const nameEl = document.createElement("span");
+      nameEl.textContent = activeAccount.name;
+      const progressEl = document.createElement("span");
+      progressEl.className = "current-account-goal-progress";
+      progressEl.textContent = `${formatCurrency(progress.saved)} of ${formatCurrency(progress.target)} · ${Math.round(progress.percent)}%${progress.asOfLabel ? ` ${progress.asOfLabel}` : ''}`;
+      const planEl = document.createElement("span");
+      planEl.className = "current-account-goal-plan";
+      planEl.textContent = formatGoalPlanText(getGoalPlan(activeAccount));
+      const autoBtn = document.createElement("button");
+      autoBtn.type = "button";
+      autoBtn.className = "goal-auto-transfer-btn";
+      autoBtn.textContent = "Auto-transfer";
+      autoBtn.title = "Set up a recurring transfer into this goal";
+      autoBtn.onclick = () => openGoalAutoTransferModal(activeAccount);
+      const children = [createGoalIcon(activeAccount, progress), nameEl, progressEl, autoBtn, planEl];
+      const billsText = formatBillsSummaryText(getBillsSummary());
+      if (billsText) {
+        const billsEl = document.createElement("span");
+        billsEl.className = "current-account-bills";
+        billsEl.textContent = billsText;
+        children.push(billsEl);
+      }
+      currentAccountDisplay.replaceChildren(...children);
+    } else {
+      const nameEl = document.createElement("span");
+      nameEl.textContent = activeAccount ? activeAccount.name : "No account selected";
+      const children = [nameEl];
+      const billsText = activeAccount ? formatBillsSummaryText(getBillsSummary()) : "";
+      if (billsText) {
+        const billsEl = document.createElement("span");
+        billsEl.className = "current-account-bills";
+        billsEl.textContent = billsText;
+        children.push(billsEl);
+      }
+      currentAccountDisplay.replaceChildren(...children);
+    }
     updateCurrentAccountFieldColor(activeAccount);
   }
   const endOfMonthBalance = startingBalance + monthChange;
@@ -2983,6 +3430,18 @@ function renderCalendar() {
     }
   }
 
+  const lowestAhead = getLowestBalanceAhead(60);
+  if (lowestAheadDisplay && lowestAhead) {
+    lowestAheadDisplay.textContent = `${formatCurrency(lowestAhead.balance)} · ${lowestAhead.dayLabel}`;
+    lowestAheadDisplay.className = lowestAhead.balance < 0 ? "negative" : "positive";
+  }
+  if (lowestAheadBtn && lowestAhead) {
+    lowestAheadBtn.dataset.targetDate = lowestAhead.dateKey;
+    lowestAheadBtn.title = lowestAhead.balance >= 0
+      ? `Lowest projected balance in the next 60 days: ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}. Spending up to that amount today keeps the projection at or above zero. Click to go to that day.`
+      : `Projected balance drops to ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}, so there is no safe-to-spend cushion in the next 60 days. Click to go to that day.`;
+  }
+
   monthChangeDisplay.className = monthChange === 0 ? "" : monthChange > 0 ? "positive" : "negative";
   endBalanceDisplay.className = endOfMonthBalance === 0 ? "" : endOfMonthBalance > 0 ? "positive" : "negative";
   endOfYearBalanceDisplay.className = endOfYearBalance === 0 ? "" : endOfYearBalance > 0 ? "positive" : "negative";
@@ -2991,6 +3450,19 @@ function renderCalendar() {
 if (firstNegativeBalanceBtn) {
   firstNegativeBalanceBtn.addEventListener("click", () => {
     const targetDate = firstNegativeBalanceBtn.dataset.targetDate;
+    if (!targetDate) {
+      return;
+    }
+
+    const [targetYear, targetMonth] = targetDate.split("-").map(Number);
+    currentMonth = new Date(targetYear, targetMonth - 1, 1);
+    selectCalendarDate(targetDate);
+  });
+}
+
+if (lowestAheadBtn) {
+  lowestAheadBtn.addEventListener("click", () => {
+    const targetDate = lowestAheadBtn.dataset.targetDate;
     if (!targetDate) {
       return;
     }
@@ -3091,9 +3563,47 @@ function renderTransactions() {
     amount.textContent = formatCurrency(item.amount);
     amount.className = item.amount >= 0 ? "positive" : "negative";
 
+    // Paid checkoff state for this occurrence.
+    const paid = isPaidOccurrence(item);
+    const overdue = isOverdueBill(item);
+    if (paid) row.classList.add("is-paid");
+    if (overdue) row.classList.add("is-overdue");
+    if (paid || overdue) {
+      const badge = document.createElement("span");
+      badge.className = paid ? "paid-badge" : "overdue-badge";
+      if (paid) badge.append(FiCalUI.icon("check"), document.createTextNode(item.amount < 0 ? "Paid" : "Received"));
+      else badge.textContent = "Overdue";
+      description.appendChild(badge);
+    }
+
     // Get the ID to use for operations
     const idToUse = resolveBaseTransactionId(item.originalId || item.id);
-    
+
+    const paidButton = document.createElement("button");
+    paidButton.type = "button";
+    paidButton.className = paid ? "paid-btn is-paid" : "paid-btn";
+    paidButton.textContent = paid ? "Paid" : (item.amount < 0 ? "Mark paid" : "Mark received");
+    paidButton.title = paid ? "Click to mark unpaid" : "Click to mark this occurrence paid";
+    paidButton.setAttribute("aria-pressed", String(paid));
+    paidButton.addEventListener("click", () => {
+      const baseTxn = transactions.find((tx) => tx.id === idToUse);
+      if (!baseTxn) return;
+      const nowPaid = togglePaidDate(baseTxn, item.date);
+      // Keep the other side of a transfer in sync.
+      if (baseTxn.linkedTransactionId && baseTxn.linkedAccountId) {
+        const linkedAccount = accounts.find((acc) => acc.id === baseTxn.linkedAccountId);
+        const linkedTxn = linkedAccount?.transactions?.find((tx) => tx.id === baseTxn.linkedTransactionId);
+        if (linkedTxn) {
+          if (!Array.isArray(linkedTxn.paidDates)) linkedTxn.paidDates = [];
+          const has = linkedTxn.paidDates.includes(item.date);
+          if (nowPaid && !has) linkedTxn.paidDates.push(item.date);
+          if (!nowPaid && has) linkedTxn.paidDates = linkedTxn.paidDates.filter((d) => d !== item.date);
+          linkedTxn.paidDates.sort();
+        }
+      }
+      commitTransactions([...transactions]);
+    });
+
     // Edit button (only for non-recurring instances)
     const editButton = document.createElement("button");
     editButton.type = "button";
@@ -3128,7 +3638,7 @@ function renderTransactions() {
       }
     });
 
-    row.append(date, payee, recurrence, description, notes, amount, editButton, removeButton);
+    row.append(date, payee, recurrence, description, notes, amount, paidButton, editButton, removeButton);
     transactionList.appendChild(row);
   }
 }
@@ -3309,6 +3819,28 @@ function render() {
   renderAccounts();
 }
 
+// The goal type's icon in a circle that fills from the bottom as the
+// balance approaches the target (a piggy bank filling up, and so on).
+function createGoalIcon(account, progress) {
+  const info = goalTypeInfo(account.goalType);
+  const wrap = document.createElement('div');
+  wrap.className = 'goal-icon-wrap';
+  wrap.title = `${info.label} goal: ${formatCurrency(progress.saved)} of ${formatCurrency(progress.target)} (${Math.round(progress.percent)}%)${progress.asOfLabel ? ` ${progress.asOfLabel}` : ''}`;
+
+  // The icon itself fills with green: an outline copy with a solid green
+  // copy clipped to the fill level, so at 25% only the bottom quarter of
+  // the piggy bank (or plane, car, ...) is green, at 75% three quarters,
+  // and so on. No liquid level or horizontal line behind it.
+  const stack = document.createElement('span');
+  stack.className = 'goal-icon-stack';
+  stack.appendChild(FiCalUI.icon(info.icon, 'goal-icon goal-icon-outline'));
+  const filledIcon = FiCalUI.icon(info.icon, 'goal-icon goal-icon-filled');
+  filledIcon.style.clipPath = `inset(${100 - progress.fillPercent}% 0 0 0)`;
+  stack.appendChild(filledIcon);
+  wrap.appendChild(stack);
+  return wrap;
+}
+
 function renderAccounts() {
   if (!accountsList) return;
 
@@ -3332,26 +3864,70 @@ function renderAccounts() {
       li.classList.add('active');
     }
 
-    if (account.color) {
+    const goal = isGoalAccount(account);
+    const progress = goal ? getGoalProgress(account) : null;
+    if (goal) {
+      li.classList.add('goal-account');
+      if (progress.percent >= 100) li.classList.add('goal-complete');
+      li.appendChild(createGoalIcon(account, progress));
+    } else if (account.color) {
       const colorIndicator = document.createElement('div');
       colorIndicator.className = 'account-color-indicator';
       colorIndicator.style.backgroundColor = account.color;
       li.appendChild(colorIndicator);
     }
 
+    const mainSpan = document.createElement('span');
+    mainSpan.className = 'account-main';
+
     const nameSpan = document.createElement('span');
     nameSpan.className = 'account-name';
     nameSpan.textContent = account.name;
+    mainSpan.appendChild(nameSpan);
+
+    if (!goal) {
+      const balanceAccount = account.id === activeAccountId
+        ? { ...account, transactions }
+        : account;
+      const balanceToday = getAccountBalance(balanceAccount, toDateKey(new Date()));
+      const balanceText = document.createElement('span');
+      balanceText.className = `account-balance-text${balanceToday < 0 ? ' negative' : ''}`;
+      balanceText.textContent = formatCurrency(balanceToday);
+      balanceText.title = `Balance today: ${formatCurrency(balanceToday)}`;
+      mainSpan.appendChild(balanceText);
+    }
+
+    if (goal) {
+      const progressText = document.createElement('span');
+      progressText.className = 'goal-progress-text';
+      progressText.textContent = progress.percent >= 100
+        ? `${formatCurrencyCompact(progress.saved)} of ${formatCurrencyCompact(progress.target)} · Goal reached`
+        : `${formatCurrencyCompact(progress.saved)} of ${formatCurrencyCompact(progress.target)} · ${Math.round(progress.percent)}%${progress.asOfLabel ? ` ${progress.asOfLabel}` : ''}`;
+      progressText.title = `${formatCurrency(progress.saved)} of ${formatCurrency(progress.target)}${progress.asOfLabel ? ` ${progress.asOfLabel}` : ''}`;
+      mainSpan.appendChild(progressText);
+
+      const track = document.createElement('span');
+      track.className = 'goal-track';
+      const fillBar = document.createElement('span');
+      fillBar.className = 'goal-fill';
+      fillBar.style.width = `${progress.fillPercent}%`;
+      track.appendChild(fillBar);
+      mainSpan.appendChild(track);
+    }
 
     const renameBtn = document.createElement('button');
     renameBtn.className = 'rename-account-btn';
     renameBtn.type = 'button';
     renameBtn.appendChild(FiCalUI.icon('edit'));
-    renameBtn.title = 'Rename account';
-    renameBtn.setAttribute('aria-label', `Rename account ${account.name}`);
+    renameBtn.title = goal ? 'Edit goal' : 'Rename account';
+    renameBtn.setAttribute('aria-label', goal ? `Edit goal ${account.name}` : `Rename account ${account.name}`);
     renameBtn.onclick = (e) => {
       e.stopPropagation();
-      renameAccount(account.id);
+      if (goal) {
+        openGoalAccountModal(account);
+      } else {
+        renameAccount(account.id);
+      }
     };
 
     const colorBtn = document.createElement('button');
@@ -3365,11 +3941,13 @@ function renderAccounts() {
       openAccountColorPicker(account.id);
     };
 
-    li.appendChild(nameSpan);
+    li.appendChild(mainSpan);
     li.appendChild(renameBtn);
     li.appendChild(colorBtn);
 
-    if (index > 0) {
+    // Goal accounts are savings buckets, not the primary spending account,
+    // and the sidebar is tight with the icon and progress, so no star here.
+    if (index > 0 && !goal) {
       const setPrimaryBtn = document.createElement('button');
       setPrimaryBtn.className = 'set-primary-btn';
       setPrimaryBtn.type = 'button';
@@ -3438,6 +4016,36 @@ function renderAccounts() {
 
     accountsList.appendChild(li);
   });
+
+  const netWorthEl = document.getElementById('netWorthSummary');
+  if (netWorthEl) {
+    const todayKey = toDateKey(new Date());
+    let total = 0;
+    let regularTotal = 0;
+    let goalTotal = 0;
+    for (const account of accounts) {
+      const balanceAccount = account.id === activeAccountId
+        ? { ...account, transactions }
+        : account;
+      const balance = getAccountBalance(balanceAccount, todayKey);
+      total += balance;
+      if (isGoalAccount(account)) goalTotal += balance;
+      else regularTotal += balance;
+    }
+    netWorthEl.replaceChildren();
+    const label = document.createElement('span');
+    label.className = 'net-worth-label';
+    label.textContent = 'Net worth (today)';
+    const value = document.createElement('strong');
+    value.className = `net-worth-value${total < 0 ? ' negative' : ''}`;
+    value.textContent = formatCurrency(total);
+    const detail = document.createElement('span');
+    detail.className = 'net-worth-detail';
+    detail.textContent = goalTotal !== 0
+      ? `Accounts ${formatCurrency(regularTotal)} · Goals ${formatCurrency(goalTotal)}`
+      : `Accounts ${formatCurrency(regularTotal)}`;
+    netWorthEl.append(label, value, detail);
+  }
 
   updateTransferAccountOptions(transferAccountInput, transferAccountLabel);
   updateTransferAccountOptions(
@@ -3538,24 +4146,525 @@ function openAccountColorPicker(accountId) {
 }
 
 function addAccount() {
-  const accountNumber = accounts.length + 1;
-  let accountName = `Account ${accountNumber}`;
-  
-  // Prompt for account name
-  const customName = prompt('Enter account name:', accountName);
-  if (customName === null) return; // User cancelled
-  
-  accountName = customName.trim() || accountName;
-  
-  const newAccount = {
-    id: generateUuid(),
-    name: accountName,
-    transactions: []
+  openGoalAccountModal(null);
+}
+
+// Create a regular or Budget / Goal account, or edit an existing goal.
+// A goal account is a normal account in the sidebar plus a goal type
+// (which picks its icon), a target amount, and an optional target date.
+function openGoalAccountModal(existingAccount) {
+  const editing = Boolean(existingAccount);
+  let accountType = editing ? "goal" : "regular";
+  let selectedGoalType = existingAccount?.goalType || "savings";
+
+  const modal = document.createElement('div');
+  modal.className = 'color-picker-modal goal-account-modal';
+  modal.innerHTML = `
+    <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit goal' : 'Add account'}">
+      <h3>${editing ? 'Edit Budget / Goal' : 'Add Account'}</h3>
+      ${editing ? '' : `
+      <div class="goal-type-toggle" role="group" aria-label="Account type">
+        <button type="button" data-account-type="regular">Regular account</button>
+        <button type="button" data-account-type="goal">Budget / Goal</button>
+      </div>`}
+      <label class="goal-field">
+        <span>Name</span>
+        <input type="text" class="goal-name-input" maxlength="100" placeholder="e.g. Vacation fund" />
+      </label>
+      <div class="goal-fields">
+        <span class="goal-field-label">Goal type</span>
+        <div class="goal-type-grid"></div>
+        <label class="goal-field">
+          <span>Target amount</span>
+          <input type="number" class="goal-target-input" min="0.01" step="0.01" placeholder="e.g. 5000" />
+        </label>
+        ${editing ? '' : `
+        <label class="goal-field">
+          <span>Starting amount (optional)</span>
+          <input type="number" class="goal-starting-input" min="0" step="0.01" placeholder="0.00" />
+        </label>`}
+        <label class="goal-field">
+          <span>Target date (optional)</span>
+          <input type="date" class="goal-date-input" />
+        </label>
+        <p class="goal-plan-hint" aria-live="polite"></p>
+        <p class="goal-hint">Add money by transferring from another account or adding income here. The icon fills up as you get closer to the target. After creating the goal, use Auto-transfer in the header to set up recurring contributions.</p>
+      </div>
+      <p class="goal-error" aria-live="polite"></p>
+      <div class="color-picker-actions">
+        <button type="button" class="btn-secondary goal-cancel-btn">Cancel</button>
+        <button type="button" class="btn-primary goal-save-btn">${editing ? 'Save goal' : 'Create account'}</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const nameInput = modal.querySelector('.goal-name-input');
+  const goalFields = modal.querySelector('.goal-fields');
+  const targetInput = modal.querySelector('.goal-target-input');
+  const startingInput = modal.querySelector('.goal-starting-input');
+  const dateInputEl = modal.querySelector('.goal-date-input');
+  const errorEl = modal.querySelector('.goal-error');
+  const typeGrid = modal.querySelector('.goal-type-grid');
+
+  nameInput.value = existingAccount?.name || '';
+  targetInput.value = existingAccount?.goalTarget ?? '';
+  dateInputEl.value = existingAccount?.goalTargetDate || '';
+
+  // One button per goal type, each with its own icon.
+  for (const type of GOAL_TYPES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'goal-type-option';
+    btn.dataset.goalType = type.id;
+    btn.appendChild(FiCalUI.icon(type.icon, 'goal-type-icon'));
+    const label = document.createElement('span');
+    label.textContent = type.label;
+    btn.appendChild(label);
+    btn.onclick = () => {
+      selectedGoalType = type.id;
+      refreshGoalTypeSelection();
+      if (!nameInput.value.trim()) {
+        nameInput.placeholder = `e.g. ${type.label}`;
+      }
+    };
+    typeGrid.appendChild(btn);
+  }
+
+  function refreshGoalTypeSelection() {
+    typeGrid.querySelectorAll('.goal-type-option').forEach((btn) => {
+      const selected = btn.dataset.goalType === selectedGoalType;
+      btn.classList.toggle('selected', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    });
+  }
+
+  function refreshAccountType() {
+    goalFields.style.display = accountType === 'goal' ? '' : 'none';
+    modal.querySelectorAll('[data-account-type]').forEach((btn) => {
+      const selected = btn.dataset.accountType === accountType;
+      btn.classList.toggle('selected', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    });
+    if (accountType === 'goal' && !nameInput.value.trim()) {
+      nameInput.placeholder = `e.g. ${goalTypeInfo(selectedGoalType).label}`;
+    }
+  }
+
+  modal.querySelectorAll('[data-account-type]').forEach((btn) => {
+    btn.onclick = () => {
+      accountType = btn.dataset.accountType;
+      errorEl.textContent = '';
+      refreshAccountType();
+    };
+  });
+
+  function closeModal() {
+    document.body.removeChild(modal);
+  }
+
+  modal.querySelector('.goal-cancel-btn').onclick = closeModal;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeModal();
   };
-  
-  accounts.push(newAccount);
-  saveAccounts();
-  switchAccount(newAccount.id);
+
+  modal.querySelector('.goal-save-btn').onclick = () => {
+    const name = nameInput.value.trim()
+      || (accountType === 'goal' ? goalTypeInfo(selectedGoalType).label : `Account ${accounts.length + 1}`);
+    const goalTarget = Number(targetInput.value);
+    const startingAmount = startingInput ? Number(startingInput.value || 0) : 0;
+
+    if (accountType === 'goal' && (!Number.isFinite(goalTarget) || goalTarget <= 0)) {
+      errorEl.textContent = 'Enter a target amount above zero.';
+      targetInput.focus();
+      return;
+    }
+    if (!Number.isFinite(startingAmount) || startingAmount < 0) {
+      errorEl.textContent = 'Starting amount cannot be negative.';
+      startingInput?.focus();
+      return;
+    }
+
+    if (editing) {
+      existingAccount.name = name;
+      existingAccount.accountType = 'goal';
+      existingAccount.goalType = selectedGoalType;
+      existingAccount.goalTarget = goalTarget;
+      existingAccount.goalTargetDate = dateInputEl.value || null;
+      saveAccounts();
+      closeModal();
+      render();
+      return;
+    }
+
+    const newAccount = {
+      id: generateUuid(),
+      name,
+      transactions: [],
+      accountType,
+      goalType: accountType === 'goal' ? selectedGoalType : null,
+      goalTarget: accountType === 'goal' ? goalTarget : null,
+      goalTargetDate: accountType === 'goal' ? (dateInputEl.value || null) : null
+    };
+
+    if (accountType === 'goal' && startingAmount > 0) {
+      newAccount.transactions.push({
+        id: generateUuid(),
+        date: toDateKey(new Date()),
+        description: 'Starting balance',
+        payee: '',
+        notes: '',
+        amount: startingAmount,
+        color: null,
+        recurrence: 'one-time',
+        recurrenceEndDate: null,
+        moveWeekendToFriday: false,
+        linkedTransactionId: null,
+        linkedAccountId: null
+      });
+    }
+
+    accounts.push(newAccount);
+    saveAccounts();
+    closeModal();
+    switchAccount(newAccount.id);
+  };
+
+  const planHintEl = modal.querySelector('.goal-plan-hint');
+  function refreshGoalPlanHint() {
+    if (!planHintEl) return;
+    const target = Number(targetInput.value);
+    if (!Number.isFinite(target) || target <= 0) {
+      planHintEl.textContent = '';
+      return;
+    }
+    const overrides = { target, targetDate: dateInputEl.value || null };
+    if (!editing) {
+      const starting = Number(startingInput?.value || 0);
+      overrides.saved = Number.isFinite(starting) ? starting : 0;
+      overrides.projected = overrides.saved;
+    }
+    planHintEl.textContent = formatGoalPlanText(getGoalPlan(existingAccount, overrides));
+  }
+  [targetInput, startingInput, dateInputEl].forEach((input) => {
+    input?.addEventListener('input', refreshGoalPlanHint);
+    input?.addEventListener('change', refreshGoalPlanHint);
+  });
+
+  refreshGoalTypeSelection();
+  refreshAccountType();
+  refreshGoalPlanHint();
+  nameInput.focus();
+}
+
+// Set up a recurring transfer from another account into a goal, with the
+// amount prefilled from the contribution plan for the chosen frequency.
+function openGoalAutoTransferModal(goalAccount) {
+  const plan = getGoalPlan(goalAccount);
+  const sourceAccounts = accounts.filter((acc) => acc.id !== goalAccount.id);
+  if (sourceAccounts.length === 0) {
+    alert('Create another account first to transfer from.');
+    return;
+  }
+  const existing = (goalAccount.transactions || []).find((txn) =>
+    txn.linkedTransactionId && txn.recurrence && txn.recurrence !== 'one-time' && Number(txn.amount) > 0);
+
+  const modal = document.createElement('div');
+  modal.className = 'color-picker-modal goal-account-modal';
+  modal.innerHTML = `
+    <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="Goal auto-transfer">
+      <h3>Auto-transfer to ${goalAccount.name.replace(/[<>&"]/g, '')}</h3>
+      <p class="goal-plan-hint"></p>
+      ${existing ? '<p class="goal-hint">A recurring transfer into this goal already exists. Adding another will run alongside it.</p>' : ''}
+      <label class="goal-field">
+        <span>From account</span>
+        <select class="goal-auto-source"></select>
+      </label>
+      <label class="goal-field">
+        <span>Frequency</span>
+        <select class="goal-auto-frequency">
+          <option value="weekly">Weekly</option>
+          <option value="bi-weekly">Every 2 weeks (paycheck)</option>
+          <option value="monthly" selected>Monthly</option>
+        </select>
+      </label>
+      <label class="goal-field">
+        <span>Amount</span>
+        <input type="number" class="goal-auto-amount" min="0.01" step="0.01" />
+      </label>
+      <label class="goal-field">
+        <span>First transfer</span>
+        <input type="date" class="goal-auto-start" />
+      </label>
+      <label class="goal-field">
+        <span>Last transfer (optional)</span>
+        <input type="date" class="goal-auto-end" />
+      </label>
+      <p class="goal-error" aria-live="polite"></p>
+      <div class="color-picker-actions">
+        <button type="button" class="btn-secondary goal-auto-cancel">Cancel</button>
+        <button type="button" class="btn-primary goal-auto-save">Create auto-transfer</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const sourceSelect = modal.querySelector('.goal-auto-source');
+  for (const acc of sourceAccounts) {
+    const option = document.createElement('option');
+    option.value = acc.id;
+    option.textContent = acc.name;
+    sourceSelect.appendChild(option);
+  }
+  const primary = sourceAccounts.find((acc) => !isGoalAccount(acc)) || sourceAccounts[0];
+  sourceSelect.value = primary.id;
+
+  const frequencySelect = modal.querySelector('.goal-auto-frequency');
+  const amountInputEl = modal.querySelector('.goal-auto-amount');
+  const startInput = modal.querySelector('.goal-auto-start');
+  const endInput = modal.querySelector('.goal-auto-end');
+  const errorEl = modal.querySelector('.goal-error');
+  modal.querySelector('.goal-plan-hint').textContent = formatGoalPlanText(plan);
+  startInput.value = plan.todayKey;
+  endInput.value = plan.targetDate || '';
+
+  function refreshAmount() {
+    const suggested = plan.per[frequencySelect.value];
+    if (suggested > 0) amountInputEl.value = suggested.toFixed(2);
+  }
+  frequencySelect.onchange = refreshAmount;
+  refreshAmount();
+
+  function closeModal() {
+    document.body.removeChild(modal);
+  }
+  modal.querySelector('.goal-auto-cancel').onclick = closeModal;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeModal();
+  };
+
+  modal.querySelector('.goal-auto-save').onclick = () => {
+    const amount = Number(amountInputEl.value);
+    const startDate = startInput.value;
+    const endDate = endInput.value || null;
+    if (!Number.isFinite(amount) || amount <= 0) {
+      errorEl.textContent = 'Enter an amount above zero.';
+      amountInputEl.focus();
+      return;
+    }
+    if (!startDate) {
+      errorEl.textContent = 'Pick the first transfer date.';
+      startInput.focus();
+      return;
+    }
+    if (endDate && endDate < startDate) {
+      errorEl.textContent = 'Last transfer cannot be before the first.';
+      endInput.focus();
+      return;
+    }
+    const source = accounts.find((acc) => acc.id === sourceSelect.value);
+    if (!source) return;
+
+    const description = `Goal contribution: ${goalAccount.name}`;
+    const sourceTxnId = generateUuid();
+    const goalTxnId = generateUuid();
+    const base = {
+      date: startDate,
+      description,
+      payee: '',
+      notes: '',
+      color: null,
+      recurrence: frequencySelect.value,
+      recurrenceEndDate: endDate,
+      moveWeekendToFriday: false
+    };
+    source.transactions = source.transactions || [];
+    goalAccount.transactions = goalAccount.transactions || [];
+    source.transactions.push({
+      ...base, id: sourceTxnId, amount: -amount,
+      linkedTransactionId: goalTxnId, linkedAccountId: goalAccount.id
+    });
+    goalAccount.transactions.push({
+      ...base, id: goalTxnId, amount,
+      linkedTransactionId: sourceTxnId, linkedAccountId: source.id
+    });
+    saveAccounts();
+    closeModal();
+    render();
+    showToast({ message: `Auto-transfer created: ${formatCurrency(amount)} ${frequencySelect.value} from ${source.name} to ${goalAccount.name}.`, type: 'success' });
+  };
+}
+
+// What-if mode: test a hypothetical purchase/income against the calendar
+// projection without saving it.
+function openWhatIfModal() {
+  const activeAccount = accounts.find((acc) => acc.id === activeAccountId);
+  const modal = document.createElement('div');
+  modal.className = 'color-picker-modal goal-account-modal';
+  modal.innerHTML = `
+    <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="What-if">
+      <h3>What-if${activeAccount ? ` — ${activeAccount.name.replace(/[<>&"]/g, '')}` : ''}</h3>
+      <p class="goal-hint">Test a purchase or income against the projection. Nothing is saved unless you add it for real.</p>
+      <label class="goal-field">
+        <span>Description</span>
+        <input type="text" class="whatif-description" maxlength="100" placeholder="e.g. New TV" />
+      </label>
+      <label class="goal-field">
+        <span>Type</span>
+        <select class="whatif-type">
+          <option value="expense" selected>Expense</option>
+          <option value="income">Income</option>
+        </select>
+      </label>
+      <label class="goal-field">
+        <span>Amount</span>
+        <input type="number" class="whatif-amount" min="0.01" step="0.01" placeholder="e.g. 600" />
+      </label>
+      <label class="goal-field">
+        <span>Date</span>
+        <input type="date" class="whatif-date" />
+      </label>
+      <div class="whatif-result" aria-live="polite"></div>
+      <div class="color-picker-actions">
+        <button type="button" class="btn-secondary whatif-cancel">Close</button>
+        <button type="button" class="btn-primary whatif-add" disabled>Add for real</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const descInput = modal.querySelector('.whatif-description');
+  const typeSelect = modal.querySelector('.whatif-type');
+  const amountEl = modal.querySelector('.whatif-amount');
+  const dateEl = modal.querySelector('.whatif-date');
+  const resultEl = modal.querySelector('.whatif-result');
+  const addBtn = modal.querySelector('.whatif-add');
+  dateEl.value = selectedDateKey && selectedDateKey >= toDateKey(new Date())
+    ? selectedDateKey
+    : toDateKey(new Date());
+
+  function refresh() {
+    const amount = Number(amountEl.value);
+    const dateKey = dateEl.value;
+    if (!Number.isFinite(amount) || amount <= 0 || !dateKey) {
+      resultEl.textContent = 'Enter an amount and date to see the impact.';
+      resultEl.className = 'whatif-result';
+      addBtn.disabled = true;
+      return;
+    }
+    addBtn.disabled = false;
+    const signed = typeSelect.value === 'income' ? amount : -amount;
+    const sim = simulateWhatIf(signed, dateKey);
+    const dateLabel = new Date(`${dateKey}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const lowLabel = (low) => low
+      ? `${formatCurrency(low.balance)} on ${new Date(`${low.dateKey}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+      : '—';
+    const lines = [
+      `Balance on ${dateLabel}: ${formatCurrency(sim.balanceOnDateBefore)} → ${formatCurrency(sim.balanceOnDateAfter)}`,
+      `Lowest in next 60 days: ${lowLabel(sim.lowestBefore)} → ${lowLabel(sim.lowestAfter)}`
+    ];
+    if (sim.causesNegative) {
+      lines.push(`Warning: this pushes the balance negative on ${sim.firstNegativeAfter.dateKey} (${formatCurrency(sim.firstNegativeAfter.balance)}).`);
+      resultEl.className = 'whatif-result is-bad';
+    } else if (sim.firstNegativeAfter) {
+      lines.push(`Heads up: the balance already goes negative on ${sim.firstNegativeAfter.dateKey} either way.`);
+      resultEl.className = 'whatif-result is-warn';
+    } else {
+      lines.push('Looks safe — no negative balance projected in the next year.');
+      resultEl.className = 'whatif-result is-good';
+    }
+    resultEl.replaceChildren(...lines.map((line) => {
+      const p = document.createElement('p');
+      p.textContent = line;
+      return p;
+    }));
+  }
+  [descInput, typeSelect, amountEl, dateEl].forEach((input) => {
+    input.addEventListener('input', refresh);
+    input.addEventListener('change', refresh);
+  });
+  refresh();
+  amountEl.focus();
+
+  function closeModal() {
+    document.body.removeChild(modal);
+  }
+  modal.querySelector('.whatif-cancel').onclick = closeModal;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeModal();
+  };
+  addBtn.onclick = () => {
+    const amount = Number(amountEl.value);
+    if (!Number.isFinite(amount) || amount <= 0 || !dateEl.value) return;
+    closeModal();
+    selectCalendarDate(dateEl.value);
+    if (descriptionInput) descriptionInput.value = descInput.value.trim() || 'What-if purchase';
+    if (amountInput) amountInput.value = amount.toFixed(2);
+    if (transactionTypeInput) {
+      transactionTypeInput.value = typeSelect.value;
+      updateTransactionTypeSelectColor(transactionTypeInput);
+    }
+    if (dateInput) dateInput.value = dateEl.value;
+    descriptionInput?.focus();
+    transactionForm?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    showToast({ message: 'Filled in the Add Transaction form — review and save to add it for real.', type: 'info' });
+  };
+}
+
+// Subscriptions view: every recurring expense across all accounts.
+function openSubscriptionsModal() {
+  const { subs, monthlyTotal, yearlyTotal } = getSubscriptions();
+  const modal = document.createElement('div');
+  modal.className = 'color-picker-modal goal-account-modal';
+  modal.innerHTML = `
+    <div class="color-picker-content goal-account-content subscriptions-content" role="dialog" aria-modal="true" aria-label="Subscriptions">
+      <h3>Subscriptions &amp; recurring bills</h3>
+      <p class="goal-plan-hint"></p>
+      <div class="subscriptions-list"></div>
+      <div class="color-picker-actions">
+        <button type="button" class="btn-primary subscriptions-close">Close</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.querySelector('.goal-plan-hint').textContent = subs.length
+    ? `${subs.length} recurring expense${subs.length === 1 ? '' : 's'} · ${formatCurrency(monthlyTotal)}/month · ${formatCurrency(yearlyTotal)}/year`
+    : 'No recurring expenses found. Add a recurring expense and it will show up here.';
+
+  const listEl = modal.querySelector('.subscriptions-list');
+  for (const sub of subs) {
+    const row = document.createElement('div');
+    row.className = 'subscription-row';
+    const main = document.createElement('div');
+    main.className = 'subscription-main';
+    const title = document.createElement('strong');
+    title.textContent = sub.payee ? `${sub.description} — ${sub.payee}` : sub.description;
+    const detail = document.createElement('span');
+    detail.className = 'subscription-detail';
+    const nextLabel = sub.nextDue
+      ? new Date(`${sub.nextDue}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+      : 'no upcoming date';
+    detail.textContent = `${sub.accountName} · ${formatCurrency(sub.amount)} ${sub.recurrence} · next ${nextLabel}`;
+    main.append(title, detail);
+    const cost = document.createElement('div');
+    cost.className = 'subscription-cost';
+    const monthly = document.createElement('strong');
+    monthly.textContent = `${formatCurrency(sub.monthly)}/mo`;
+    const yearly = document.createElement('span');
+    yearly.className = 'subscription-detail';
+    yearly.textContent = `${formatCurrency(sub.yearly)}/yr`;
+    cost.append(monthly, yearly);
+    row.append(main, cost);
+    listEl.appendChild(row);
+  }
+
+  function closeModal() {
+    document.body.removeChild(modal);
+  }
+  modal.querySelector('.subscriptions-close').onclick = closeModal;
+  modal.onclick = (e) => {
+    if (e.target === modal) closeModal();
+  };
 }
 
 async function deleteAccount(accountId) {

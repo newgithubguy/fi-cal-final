@@ -166,11 +166,18 @@ module.exports = function createAlertService(deps) {
       const rows = await dbAll('SELECT * FROM transactions WHERE account_id = ?', [account.id]);
       account.transactions = rows.map((row) => {
         let excludedDates = [];
+        let paidDates = [];
         try {
           const parsed = JSON.parse(row.excluded_dates || '[]');
           excludedDates = Array.isArray(parsed) ? parsed : [];
         } catch {
           excludedDates = [];
+        }
+        try {
+          const parsed = JSON.parse(row.paid_dates || '[]');
+          paidDates = Array.isArray(parsed) ? parsed : [];
+        } catch {
+          paidDates = [];
         }
 
         return {
@@ -183,6 +190,7 @@ module.exports = function createAlertService(deps) {
           recurrenceEndDate: row.recurrence_end_date || null,
           moveWeekendToFriday: row.move_weekend_to_friday === 1,
           excludedDates,
+          paidDates,
           linkedTransactionId: row.linked_transaction_id || null
         };
       });
@@ -207,7 +215,7 @@ module.exports = function createAlertService(deps) {
     const bills = [];
     for (const account of accounts) {
       for (const item of expandOccurrences(account.transactions, dateKey, dateKey)) {
-        if (item.amount < 0 && !item.linkedTransactionId) {
+        if (item.amount < 0 && !item.linkedTransactionId && !(item.paidDates || []).includes(item.date)) {
           bills.push({ accountName: account.name, description: item.description, payee: item.payee, amount: item.amount });
         }
       }

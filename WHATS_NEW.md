@@ -1,6 +1,23 @@
 # What's New
 
-## Latest Updates (v1.7.0)
+## Latest Updates (v1.8.0)
+
+**Goals & Planning:**
+- **Budget / Goal accounts.** Create a goal (Savings, Vacation, Car, Home, Emergency fund, Debt payoff, Budget envelope, Education, Gift, or Custom) and it appears in the sidebar with its own icon that fills up as you save. Click ahead on the calendar to preview how full it will be.
+- **Goal planner and auto-transfer.** Set a target date and Fi-Cal shows whether you are on track or how much extra to set aside per month, paycheck, or week — with one button to create the recurring transfer.
+- **Safe to Spend (60 days)** shows the lowest projected balance ahead, and **What-if** tests a purchase against the calendar before you commit.
+
+**Bills & Subscriptions:**
+- **Bill paid checkoff.** Mark each bill occurrence paid; overdue bills stand out in the list and on the calendar, and the header summarizes what is overdue and due in the next 7 days.
+- **Subscriptions view** lists every recurring expense with monthly/yearly cost and next due date.
+
+**Sidebar:**
+- Regular accounts show today's balance, with a **Net worth (today)** total above the account list.
+
+**Fix:**
+- The Negative Balance Warning no longer shows negative days that have already passed.
+
+## Previous Updates (v1.7.0)
 
 **Look & Feel:**
 - **Dark mode.** Use the sun/moon button in the top corner of any page. It follows your device setting until you pick one, and remembers your choice. Charts switch too.

@@ -253,6 +253,7 @@ function initializeDatabase() {
         color TEXT,
         recurrence TEXT,
         excluded_dates TEXT,
+        paid_dates TEXT,
         recurrence_end_date TEXT,
         move_weekend_to_friday INTEGER,
         linked_transaction_id TEXT,
@@ -271,6 +272,12 @@ function initializeDatabase() {
     db.run('ALTER TABLE transactions ADD COLUMN excluded_dates TEXT', (err) => {
       if (err && !String(err.message || '').includes('duplicate column name')) {
         console.error('Error adding excluded_dates column:', err);
+      }
+    });
+
+    db.run('ALTER TABLE transactions ADD COLUMN paid_dates TEXT', (err) => {
+      if (err && !String(err.message || '').includes('duplicate column name')) {
+        console.error('Error adding paid_dates column:', err);
       }
     });
 
@@ -503,6 +510,22 @@ async function migrateLegacySchema() {
   if (!accountColumnNames.has('revision')) {
     await dbRun('ALTER TABLE accounts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0');
     console.log('Migration: added accounts.revision');
+  }
+
+  // Budget / Goal accounts: a regular account plus a goal type (which picks its
+  // icon), a target amount, and an optional target date. Progress is the
+  // account balance against the target, so no separate balance is stored.
+  const goalColumns = [
+    ['account_type', "TEXT NOT NULL DEFAULT 'regular'"],
+    ['goal_type', 'TEXT'],
+    ['goal_target', 'REAL'],
+    ['goal_target_date', 'TEXT']
+  ];
+  for (const [column, definition] of goalColumns) {
+    if (!accountColumnNames.has(column)) {
+      await dbRun(`ALTER TABLE accounts ADD COLUMN ${column} ${definition}`);
+      console.log(`Migration: added accounts.${column}`);
+    }
   }
 
   const transactionsColumns = await dbAll('PRAGMA table_info(transactions)');
@@ -1695,6 +1718,15 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
               return [];
             }
           })(),
+          paidDates: (() => {
+            if (!txn.paid_dates) return [];
+            try {
+              const parsed = JSON.parse(txn.paid_dates);
+              return Array.isArray(parsed) ? parsed : [];
+            } catch {
+              return [];
+            }
+          })(),
           id: txn.id,
           date: txn.date,
           payee: txn.payee,
@@ -1716,6 +1748,10 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
           id: account.id,
           name: account.name,
           color: account.color || null,
+          accountType: account.account_type === 'goal' ? 'goal' : 'regular',
+          goalType: account.goal_type || null,
+          goalTarget: account.goal_target ?? null,
+          goalTargetDate: account.goal_target_date || null,
           revision: account.revision || 0,
           transactions: expandedTransactions
         };
@@ -1751,6 +1787,10 @@ function normalizeTransactionPayload(txn) {
     ? txn.excludedDates.filter((value) => typeof value === 'string' && TXN_DATE_PATTERN.test(value))
     : [];
 
+  const paidDates = Array.isArray(txn.paidDates)
+    ? [...new Set(txn.paidDates.filter((value) => typeof value === 'string' && TXN_DATE_PATTERN.test(value)))].sort()
+    : [];
+
   return {
     id: txn.id,
     date: txn.date,
@@ -1761,6 +1801,7 @@ function normalizeTransactionPayload(txn) {
     color: optionalText(txn.color, 20),
     recurrence: optionalText(txn.recurrence, 20) || 'one-time',
     excludedDates: JSON.stringify(excludedDates),
+    paidDates: JSON.stringify(paidDates),
     recurrenceEndDate: typeof txn.recurrenceEndDate === 'string' && TXN_DATE_PATTERN.test(txn.recurrenceEndDate)
       ? txn.recurrenceEndDate
       : null,
@@ -1802,13 +1843,35 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
       seenIds.add(account.id);
     }
 
-    const normalized = accountsPayload.map((account) => ({
-      id: account.id,
-      name: account.name.trim().slice(0, 100),
-      color: optionalText(account.color, 20),
-      baseRevision: Number.isInteger(account.baseRevision) ? account.baseRevision : null,
-      transactions: Array.isArray(account.transactions) ? account.transactions.map(normalizeTransactionPayload) : null
-    }));
+    const GOAL_TYPES = new Set([
+      'savings', 'vacation', 'car', 'home', 'emergency',
+      'debt', 'budget', 'education', 'gift', 'custom'
+    ]);
+
+    const normalized = accountsPayload.map((account) => {
+      const accountType = account.accountType === 'goal' ? 'goal' : 'regular';
+      const goalTarget = Number(account.goalTarget);
+      if (accountType === 'goal' && (!Number.isFinite(goalTarget) || goalTarget <= 0)) {
+        throw new HttpError(400, 'A Budget / Goal account needs a target amount above zero');
+      }
+      return {
+        id: account.id,
+        name: account.name.trim().slice(0, 100),
+        color: optionalText(account.color, 20),
+        accountType,
+        goalType: accountType === 'goal'
+          ? (GOAL_TYPES.has(account.goalType) ? account.goalType : 'custom')
+          : null,
+        goalTarget: accountType === 'goal' ? goalTarget : null,
+        goalTargetDate: accountType === 'goal'
+          && typeof account.goalTargetDate === 'string'
+          && TXN_DATE_PATTERN.test(account.goalTargetDate)
+          ? account.goalTargetDate
+          : null,
+        baseRevision: Number.isInteger(account.baseRevision) ? account.baseRevision : null,
+        transactions: Array.isArray(account.transactions) ? account.transactions.map(normalizeTransactionPayload) : null
+      };
+    });
 
     const revisions = await withTransaction(async (tx) => {
       const result = {};
@@ -1820,11 +1883,17 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
         }
 
         if (existing) {
-          await tx.run('UPDATE accounts SET name = ?, color = ?, position = ? WHERE id = ?',
-            [account.name, account.color, position, account.id]);
+          await tx.run(
+            'UPDATE accounts SET name = ?, color = ?, position = ?, account_type = ?, goal_type = ?, goal_target = ?, goal_target_date = ? WHERE id = ?',
+            [account.name, account.color, position, account.accountType, account.goalType,
+              account.goalTarget, account.goalTargetDate, account.id]
+          );
         } else {
-          await tx.run('INSERT INTO accounts (id, user_id, name, color, position, revision) VALUES (?, ?, ?, ?, ?, 0)',
-            [account.id, userId, account.name, account.color, position]);
+          await tx.run(
+            'INSERT INTO accounts (id, user_id, name, color, position, revision, account_type, goal_type, goal_target, goal_target_date) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+            [account.id, userId, account.name, account.color, position, account.accountType,
+              account.goalType, account.goalTarget, account.goalTargetDate]
+          );
         }
 
         let revision = existing ? existing.revision : 0;
@@ -1848,11 +1917,11 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
             try {
               await tx.run(
                 `INSERT INTO transactions
-                 (id, account_id, date, payee, description, notes, amount, color, recurrence, excluded_dates, recurrence_end_date, move_weekend_to_friday, linked_transaction_id, linked_account_id)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                 (id, account_id, date, payee, description, notes, amount, color, recurrence, excluded_dates, paid_dates, recurrence_end_date, move_weekend_to_friday, linked_transaction_id, linked_account_id)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                   txn.id, account.id, txn.date, txn.payee, txn.description, txn.notes, txn.amount, txn.color,
-                  txn.recurrence, txn.excludedDates, txn.recurrenceEndDate, txn.moveWeekendToFriday,
+                  txn.recurrence, txn.excludedDates, txn.paidDates, txn.recurrenceEndDate, txn.moveWeekendToFriday,
                   txn.linkedTransactionId, txn.linkedAccountId
                 ]
               );
@@ -2161,7 +2230,7 @@ app.get('/api/export', requireAuth, async (req, res) => {
     const userId = req.session.userId;
     const user = await dbGet('SELECT username, first_name, last_name, email FROM users WHERE id = ?', [userId]);
     const accounts = await dbAll(
-      'SELECT id, name, color FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC',
+      'SELECT id, name, color, account_type, goal_type, goal_target, goal_target_date FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC',
       [userId]
     );
 
@@ -2182,6 +2251,10 @@ app.get('/api/export', requireAuth, async (req, res) => {
         id: account.id,
         name: account.name,
         color: account.color || null,
+        accountType: account.account_type === 'goal' ? 'goal' : 'regular',
+        goalType: account.goal_type || null,
+        goalTarget: account.goal_target ?? null,
+        goalTargetDate: account.goal_target_date || null,
         transactions: rows.map((row) => ({
           id: row.id,
           date: row.date,
@@ -2194,6 +2267,14 @@ app.get('/api/export', requireAuth, async (req, res) => {
           excludedDates: (() => {
             try {
               const parsed = JSON.parse(row.excluded_dates || '[]');
+              return Array.isArray(parsed) ? parsed : [];
+            } catch {
+              return [];
+            }
+          })(),
+          paidDates: (() => {
+            try {
+              const parsed = JSON.parse(row.paid_dates || '[]');
               return Array.isArray(parsed) ? parsed : [];
             } catch {
               return [];

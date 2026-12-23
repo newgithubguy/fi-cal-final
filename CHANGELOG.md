@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## 2026-12-23 (v1.8.0)
 
 ### Added
+- **What-if mode.** The **What-if** button tests a hypothetical expense or income against the calendar projection without saving: balance on that date before/after, lowest balance in the next 60 days before/after, and a safe/warning verdict if it pushes the balance negative. **Add for real** prefills the Add Transaction form.
+- **Subscriptions view.** The **Subscriptions** button lists every recurring expense across all accounts with its monthly and yearly cost, next due date, and totals, sorted by monthly cost.
+- **Sidebar balances and net worth.** Regular accounts show today's balance in the sidebar, and a Net worth (today) summary above the account list totals all accounts with an accounts-vs-goals breakdown.
+- **Bill paid checkoff.** Every transaction occurrence has a **Mark paid** button (income: **Mark received**); paid occurrences get a green Paid badge, past-due unpaid bills get a red Overdue badge in the list and a red marker on the calendar day, and the Current Account header summarizes overdue bills and bills due in the next 7 days. Paid state is stored per occurrence, so one month of a recurring bill can be paid while the next is not, transfers stay in sync on both sides, paid bills no longer trigger bill-due email reminders, and paid dates are included in the JSON export.
+- **Goal contribution planner and auto-transfer.** Goals with a target date now show whether scheduled deposits are on track, or the shortfall and the extra amount needed per month, per two weeks, or per week — live in the create/edit goal dialog and in the Current Account header. The header's **Auto-transfer** button sets up a recurring transfer from another account into the goal, prefilled with the planned amount for the chosen frequency.
+- **Safe to Spend (60 days).** A new stat beside the Negative Balance Warning shows the lowest projected balance over the next 60 days and the day it happens (for example "$214.00 · Jan 9"); when positive, that amount could be spent today without the projection dropping below zero in that window. Clicking it jumps to the low day.
+- **Budget / Goal accounts.** Adding an account now offers Regular or Budget / Goal. A goal is its own account in the left sidebar with a target amount, an optional target date, and an icon for its type — Savings (piggy bank), Vacation (plane), Car, Home, Emergency fund (shield), Debt payoff (credit card), Budget envelope (wallet), Education (graduation cap), Gift, and Custom (target). The icon itself fills up to the progress level (the bottom quarter of the piggy bank is solid at 25%, and so on) and a progress bar shows saved-vs-target as money is transferred in or added as income; the goal icon and progress also show in the Current Account header. Progress follows the calendar: clicking a later day, or paging to later months, shows how full the goal will be by then, counting scheduled and recurring deposits up to that date. Goal fields are included in the JSON export.
 - **Full backup and restore for moving to a new server.** The Admin Console can download one passphrase-encrypted `.fcbackup` file containing the whole database and the SMTP settings. A brand-new install (no users) shows **Restore from a backup** on the login page; the saved SMTP password is re-encrypted with the new server's key. Restore is refused once any user exists.
 - Redesigned login page with a feature list and calendar preview, a public in-app **What's New** page (`/whats-new.html`), and `USER_GUIDE.md`.
+
+### Fixed
+- **Negative Balance Warning no longer shows past negative days.** The warning now scans from today forward: a negative day that has already passed (and recovered) shows "None" instead of the old date, while a balance that is still negative today warns for today, and future projected negative days still warn.
 
 ## 2026-12-13 (v1.7.0)
 
