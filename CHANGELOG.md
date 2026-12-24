@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Account names in the left panel are larger, bolder, and wrap instead of truncating; the panel is wider and action buttons no longer squeeze the name.
+- Goal/budget progress now updates immediately when a transaction is added, instead of waiting for the next save or day click.
+
 ## 2026-12-23 (v1.8.0)
 
 ### Added

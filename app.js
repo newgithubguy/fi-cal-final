@@ -59,7 +59,14 @@ function formatGoalAsOf(dateKey) {
 // and income raise it, spending or transfers out lower it.
 function getAccountBalance(account, asOfKey = toDateKey(new Date())) {
   let balance = 0;
-  for (const txn of account?.transactions || []) {
+  // The active account's live transactions are in the global array;
+  // account.transactions only syncs on save, which made goal progress
+  // lag until the next save/day click after adding a transaction.
+  const source = account && typeof activeAccountId !== "undefined" && account.id === activeAccountId
+    && typeof transactions !== "undefined" && Array.isArray(transactions)
+    ? transactions
+    : account?.transactions;
+  for (const txn of source || []) {
     if (txn.isRecurringInstance || !txn.date) continue;
     const amount = Number(txn.amount || 0);
     if (!txn.recurrence || txn.recurrence === "one-time") {

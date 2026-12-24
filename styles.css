@@ -205,11 +205,11 @@ body {
 
 body.dashboard-page {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr) 340px;
+  grid-template-columns: 280px minmax(0, 1fr) 340px;
 }
 
 .accounts-sidebar {
-  width: 250px;
+  width: 280px;
   background: var(--card);
   border-right: 2px solid var(--border);
   padding: 16px;
@@ -237,7 +237,7 @@ body.dashboard-page {
 }
 
 body.dashboard-page.right-panel-hidden {
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 280px minmax(0, 1fr);
 }
 
 .accounts-header {
@@ -348,7 +348,8 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .account-item {
-  padding: 12px 16px;
+  padding: 12px;
+  color: var(--text);
   background: var(--surface-soft);
   border: 2px solid transparent;
   border-radius: 8px;
@@ -357,7 +358,7 @@ body.dashboard-page.right-panel-hidden {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px;
 }
 
 .account-item.dragging {
@@ -403,9 +404,11 @@ body.dashboard-page.right-panel-hidden {
 
 .account-name {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.25;
+  color: inherit;
+  overflow-wrap: anywhere;
 }
 
 .account-main {
@@ -645,8 +648,10 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .delete-account-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
   border-radius: 50%;
   border: none;
   background: rgba(0, 0, 0, 0.1);
@@ -663,8 +668,10 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .rename-account-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
   border-radius: 50%;
   border: none;
   background: rgba(0, 0, 0, 0.1);
@@ -690,8 +697,10 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .set-primary-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
   border-radius: 50%;
   border: none;
   background: rgba(0, 0, 0, 0.1);
@@ -734,8 +743,10 @@ body.dashboard-page.right-panel-hidden {
 }
 
 .account-color-btn {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
   border-radius: 50%;
   border: none;
   background: rgba(0, 0, 0, 0.1);
