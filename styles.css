@@ -3346,6 +3346,46 @@ button.graph-link {
     width: 100%;
   }
 
+  /* iOS Safari auto-zooms the page when a focused form control's font is
+     under 16px, and does not zoom back out — tapping a calendar day focuses
+     the Description field, so the whole form looked stretched off-screen.
+     Keep every control at 16px on phones so the page never zooms. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea,
+  .transaction-form input,
+  .transaction-form select,
+  .transaction-form textarea,
+  .modal-card select,
+  .list-actions select,
+  .list-actions input[type="search"],
+  .month-selector-controls select,
+  .chart-type-controls select,
+  .graph-controls > label select,
+  .time-range-controls select,
+  .budget-form select,
+  .budget-form input,
+  .goal-field input,
+  .goal-field select,
+  .export-form input[type="date"],
+  .quick-notes-input {
+    font-size: 16px;
+  }
+
+  /* Nothing in a form may push past the phone's screen width: grid/flex
+     children shrink instead of forcing the page wider than the viewport. */
+  .transaction-form label,
+  .transaction-form input,
+  .transaction-form select,
+  .transaction-form textarea,
+  #transactionForm > label,
+  #transactionForm .transfer-section,
+  .modal-card,
+  .list-actions input[type="search"] {
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .summary-row {
     grid-template-columns: 1fr;
   }
