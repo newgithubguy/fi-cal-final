@@ -231,14 +231,46 @@ function formatBillsSummaryText(summary) {
 }
 
 // What-if simulation: project the active account with one hypothetical
-// transaction added, without saving anything.
-function simulateWhatIf(signedAmount, dateKey) {
+// transaction added, without saving anything. The hypothetical may recur
+// (same frequencies and optional end date as a real transaction); every
+// occurrence from today through the one-year horizon counts.
+function simulateWhatIf(signedAmount, dateKey, recurrence = 'one-time', recurrenceEndDate = null) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const todayKey = toDateKey(today);
   const horizonEnd = new Date(today);
   horizonEnd.setDate(horizonEnd.getDate() + 365);
+  const horizonEndKey = toDateKey(horizonEnd);
   const totals = getDailyTotalsMapForRange(today, horizonEnd);
+
+  // Occurrence dates for the hypothetical, keyed for the day-by-day scan.
+  // Occurrences before today are skipped, matching the one-off behavior
+  // where a past what-if date does not change the projection.
+  const whatIfByDate = new Map();
+  let occurrenceCount = 0;
+  let lastOccurrenceKey = null;
+  let continuesBeyondHorizon = false;
+  if (isRecurringRecurrence(recurrence)) {
+    const anchorDay = new Date(`${dateKey}T00:00:00`).getDate();
+    let occurrence = dateKey;
+    for (let guard = 0; guard < 10000 && occurrence; guard += 1) {
+      if (recurrenceEndDate && occurrence > recurrenceEndDate) break;
+      if (occurrence > horizonEndKey) {
+        continuesBeyondHorizon = true;
+        break;
+      }
+      if (occurrence >= todayKey) {
+        whatIfByDate.set(occurrence, (whatIfByDate.get(occurrence) || 0) + signedAmount);
+        occurrenceCount += 1;
+        lastOccurrenceKey = occurrence;
+      }
+      occurrence = getNextRecurrenceDate(occurrence, recurrence, anchorDay);
+    }
+  } else if (dateKey >= todayKey && dateKey <= horizonEndKey) {
+    whatIfByDate.set(dateKey, signedAmount);
+    occurrenceCount = 1;
+    lastOccurrenceKey = dateKey;
+  }
 
   function scan(withWhatIf) {
     let running = getBalanceBefore(todayKey);
@@ -247,7 +279,7 @@ function simulateWhatIf(signedAmount, dateKey) {
     for (let day = new Date(today); day <= horizonEnd; day.setDate(day.getDate() + 1)) {
       const key = toDateKey(day);
       running += totals.get(key) || 0;
-      if (withWhatIf && key === dateKey) running += signedAmount;
+      if (withWhatIf) running += whatIfByDate.get(key) || 0;
       const offset = Math.round((day - today) / 86400000);
       if (offset <= 60 && (!lowest60 || running < lowest60.balance)) {
         lowest60 = { dateKey: key, balance: running };
@@ -262,11 +294,20 @@ function simulateWhatIf(signedAmount, dateKey) {
   const dayAfter = new Date(`${dateKey}T00:00:00`);
   dayAfter.setDate(dayAfter.getDate() + 1);
   const balanceOnDateBefore = getBalanceBefore(toDateKey(dayAfter));
-  const balanceOnDateAfter = balanceOnDateBefore + (dateKey >= todayKey ? signedAmount : 0);
+  let appliedByDate = 0;
+  for (const [key, amount] of whatIfByDate) {
+    if (key <= dateKey) appliedByDate += amount;
+  }
+  const balanceOnDateAfter = balanceOnDateBefore + appliedByDate;
   const before = scan(false);
   const after = scan(true);
   return {
     todayKey,
+    horizonEndKey,
+    occurrenceCount,
+    lastOccurrenceKey,
+    continuesBeyondHorizon,
+    totalAmount: signedAmount * occurrenceCount,
     balanceOnDateBefore,
     balanceOnDateAfter,
     lowestBefore: before.lowest60,
@@ -4513,7 +4554,7 @@ function openWhatIfModal() {
   modal.innerHTML = `
     <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="What-if">
       <h3>What-if${activeAccount ? ` — ${activeAccount.name.replace(/[<>&"]/g, '')}` : ''}</h3>
-      <p class="goal-hint">Test a purchase or income against the projection. Nothing is saved unless you add it for real.</p>
+      <p class="goal-hint">Test a purchase or income — one-time or recurring — against the projection. Nothing is saved unless you add it for real.</p>
       <label class="goal-field">
         <span>Description</span>
         <input type="text" class="whatif-description" maxlength="100" placeholder="e.g. New TV" />
@@ -4533,6 +4574,22 @@ function openWhatIfModal() {
         <span>Date</span>
         <input type="date" class="whatif-date" />
       </label>
+      <label class="goal-field">
+        <span>Recurrence</span>
+        <select class="whatif-recurrence">
+          <option value="one-time" selected>One-time</option>
+          <option value="daily">Daily</option>
+          <option value="weekly">Weekly</option>
+          <option value="bi-weekly">Bi-weekly</option>
+          <option value="monthly">Monthly</option>
+          <option value="quarterly">Quarterly</option>
+          <option value="yearly">Yearly</option>
+        </select>
+      </label>
+      <label class="goal-field whatif-end-field hidden">
+        <span>Recurrence End Date (optional)</span>
+        <input type="date" class="whatif-end-date" />
+      </label>
       <div class="whatif-result" aria-live="polite"></div>
       <div class="color-picker-actions">
         <button type="button" class="btn-secondary whatif-cancel">Close</button>
@@ -4546,6 +4603,9 @@ function openWhatIfModal() {
   const typeSelect = modal.querySelector('.whatif-type');
   const amountEl = modal.querySelector('.whatif-amount');
   const dateEl = modal.querySelector('.whatif-date');
+  const recurrenceSelect = modal.querySelector('.whatif-recurrence');
+  const endField = modal.querySelector('.whatif-end-field');
+  const endDateEl = modal.querySelector('.whatif-end-date');
   const resultEl = modal.querySelector('.whatif-result');
   const addBtn = modal.querySelector('.whatif-add');
   dateEl.value = selectedDateKey && selectedDateKey >= toDateKey(new Date())
@@ -4553,17 +4613,27 @@ function openWhatIfModal() {
     : toDateKey(new Date());
 
   function refresh() {
+    const recurring = isRecurringRecurrence(recurrenceSelect.value);
+    endField.classList.toggle('hidden', !recurring);
+    if (!recurring) endDateEl.value = '';
     const amount = Number(amountEl.value);
     const dateKey = dateEl.value;
+    const endDateKey = recurring && endDateEl.value ? endDateEl.value : null;
     if (!Number.isFinite(amount) || amount <= 0 || !dateKey) {
       resultEl.textContent = 'Enter an amount and date to see the impact.';
       resultEl.className = 'whatif-result';
       addBtn.disabled = true;
       return;
     }
+    if (endDateKey && endDateKey < dateKey) {
+      resultEl.textContent = 'The recurrence end date is before the start date — pick a later end date, or clear it to keep going.';
+      resultEl.className = 'whatif-result is-warn';
+      addBtn.disabled = true;
+      return;
+    }
     addBtn.disabled = false;
     const signed = typeSelect.value === 'income' ? amount : -amount;
-    const sim = simulateWhatIf(signed, dateKey);
+    const sim = simulateWhatIf(signed, dateKey, recurrenceSelect.value, endDateKey);
     const dateLabel = new Date(`${dateKey}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const lowLabel = (low) => low
       ? `${formatCurrency(low.balance)} on ${new Date(`${low.dateKey}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
@@ -4572,6 +4642,15 @@ function openWhatIfModal() {
       `Balance on ${dateLabel}: ${formatCurrency(sim.balanceOnDateBefore)} → ${formatCurrency(sim.balanceOnDateAfter)}`,
       `Lowest in next 60 days: ${lowLabel(sim.lowestBefore)} → ${lowLabel(sim.lowestAfter)}`
     ];
+    if (recurring) {
+      const times = `${sim.occurrenceCount} time${sim.occurrenceCount === 1 ? '' : 's'}`;
+      const through = sim.continuesBeyondHorizon
+        ? 'in the next year (and continuing after that)'
+        : sim.lastOccurrenceKey
+          ? `through ${new Date(`${sim.lastOccurrenceKey}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+          : 'in the next year';
+      lines.push(`Recurring ${recurrenceSelect.value}: ${formatCurrency(amount)} × ${times} ${through} — ${formatCurrency(Math.abs(sim.totalAmount))} total.`);
+    }
     if (sim.causesNegative) {
       lines.push(`Warning: this pushes the balance negative on ${sim.firstNegativeAfter.dateKey} (${formatCurrency(sim.firstNegativeAfter.balance)}).`);
       resultEl.className = 'whatif-result is-bad';
@@ -4588,7 +4667,7 @@ function openWhatIfModal() {
       return p;
     }));
   }
-  [descInput, typeSelect, amountEl, dateEl].forEach((input) => {
+  [descInput, typeSelect, amountEl, dateEl, recurrenceSelect, endDateEl].forEach((input) => {
     input.addEventListener('input', refresh);
     input.addEventListener('change', refresh);
   });
@@ -4614,6 +4693,14 @@ function openWhatIfModal() {
       updateTransactionTypeSelectColor(transactionTypeInput);
     }
     if (dateInput) dateInput.value = dateEl.value;
+    if (recurrenceInput) {
+      recurrenceInput.value = recurrenceSelect.value;
+      updateRecurrenceEndDateFieldVisibility();
+      if (recurrenceEndDateInput && isRecurringRecurrence(recurrenceSelect.value)) {
+        recurrenceEndDateInput.value = endDateEl.value;
+      }
+      if (weekendMoveToFridayInput) weekendMoveToFridayInput.checked = false;
+    }
     descriptionInput?.focus();
     transactionForm?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     showToast({ message: 'Filled in the Add Transaction form — review and save to add it for real.', type: 'info' });
