@@ -519,7 +519,13 @@ async function migrateLegacySchema() {
     ['account_type', "TEXT NOT NULL DEFAULT 'regular'"],
     ['goal_type', 'TEXT'],
     ['goal_target', 'REAL'],
-    ['goal_target_date', 'TEXT']
+    ['goal_target_date', 'TEXT'],
+    // Credit card accounts: limit, statement balance, payment due date.
+    // The signed balance stays the source of truth (charges negative,
+    // payments positive); owed/available/utilization are derived.
+    ['credit_limit', 'REAL'],
+    ['statement_balance', 'REAL'],
+    ['payment_due_date', 'TEXT']
   ];
   for (const [column, definition] of goalColumns) {
     if (!accountColumnNames.has(column)) {
@@ -1748,10 +1754,14 @@ app.get('/api/accounts', requireAuth, async (req, res) => {
           id: account.id,
           name: account.name,
           color: account.color || null,
-          accountType: account.account_type === 'goal' ? 'goal' : 'regular',
+          accountType: account.account_type === 'goal' || account.account_type === 'credit'
+            ? account.account_type : 'regular',
           goalType: account.goal_type || null,
           goalTarget: account.goal_target ?? null,
           goalTargetDate: account.goal_target_date || null,
+          creditLimit: account.credit_limit ?? null,
+          statementBalance: account.statement_balance ?? null,
+          paymentDueDate: account.payment_due_date || null,
           revision: account.revision || 0,
           transactions: expandedTransactions
         };
@@ -1849,10 +1859,22 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
     ]);
 
     const normalized = accountsPayload.map((account) => {
-      const accountType = account.accountType === 'goal' ? 'goal' : 'regular';
+      const accountType = account.accountType === 'goal' || account.accountType === 'credit'
+        ? account.accountType : 'regular';
       const goalTarget = Number(account.goalTarget);
       if (accountType === 'goal' && (!Number.isFinite(goalTarget) || goalTarget <= 0)) {
         throw new HttpError(400, 'A Budget / Goal account needs a target amount above zero');
+      }
+      const creditLimit = Number(account.creditLimit);
+      if (accountType === 'credit' && (!Number.isFinite(creditLimit) || creditLimit <= 0)) {
+        throw new HttpError(400, 'A credit card account needs a credit limit above zero');
+      }
+      const hasStatement = account.statementBalance !== null
+        && account.statementBalance !== undefined && account.statementBalance !== '';
+      const statementBalance = hasStatement ? Number(account.statementBalance) : null;
+      if (accountType === 'credit' && hasStatement
+        && (!Number.isFinite(statementBalance) || statementBalance < 0)) {
+        throw new HttpError(400, 'Statement balance cannot be negative');
       }
       return {
         id: account.id,
@@ -1867,6 +1889,13 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
           && typeof account.goalTargetDate === 'string'
           && TXN_DATE_PATTERN.test(account.goalTargetDate)
           ? account.goalTargetDate
+          : null,
+        creditLimit: accountType === 'credit' ? creditLimit : null,
+        statementBalance: accountType === 'credit' ? statementBalance : null,
+        paymentDueDate: accountType === 'credit'
+          && typeof account.paymentDueDate === 'string'
+          && TXN_DATE_PATTERN.test(account.paymentDueDate)
+          ? account.paymentDueDate
           : null,
         baseRevision: Number.isInteger(account.baseRevision) ? account.baseRevision : null,
         transactions: Array.isArray(account.transactions) ? account.transactions.map(normalizeTransactionPayload) : null
@@ -1884,15 +1913,17 @@ app.post('/api/accounts', requireAuth, async (req, res) => {
 
         if (existing) {
           await tx.run(
-            'UPDATE accounts SET name = ?, color = ?, position = ?, account_type = ?, goal_type = ?, goal_target = ?, goal_target_date = ? WHERE id = ?',
+            'UPDATE accounts SET name = ?, color = ?, position = ?, account_type = ?, goal_type = ?, goal_target = ?, goal_target_date = ?, credit_limit = ?, statement_balance = ?, payment_due_date = ? WHERE id = ?',
             [account.name, account.color, position, account.accountType, account.goalType,
-              account.goalTarget, account.goalTargetDate, account.id]
+              account.goalTarget, account.goalTargetDate, account.creditLimit,
+              account.statementBalance, account.paymentDueDate, account.id]
           );
         } else {
           await tx.run(
-            'INSERT INTO accounts (id, user_id, name, color, position, revision, account_type, goal_type, goal_target, goal_target_date) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)',
+            'INSERT INTO accounts (id, user_id, name, color, position, revision, account_type, goal_type, goal_target, goal_target_date, credit_limit, statement_balance, payment_due_date) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)',
             [account.id, userId, account.name, account.color, position, account.accountType,
-              account.goalType, account.goalTarget, account.goalTargetDate]
+              account.goalType, account.goalTarget, account.goalTargetDate, account.creditLimit,
+              account.statementBalance, account.paymentDueDate]
           );
         }
 
@@ -2230,7 +2261,7 @@ app.get('/api/export', requireAuth, async (req, res) => {
     const userId = req.session.userId;
     const user = await dbGet('SELECT username, first_name, last_name, email FROM users WHERE id = ?', [userId]);
     const accounts = await dbAll(
-      'SELECT id, name, color, account_type, goal_type, goal_target, goal_target_date FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC',
+      'SELECT id, name, color, account_type, goal_type, goal_target, goal_target_date, credit_limit, statement_balance, payment_due_date FROM accounts WHERE user_id = ? ORDER BY position ASC, rowid ASC',
       [userId]
     );
 
@@ -2251,10 +2282,14 @@ app.get('/api/export', requireAuth, async (req, res) => {
         id: account.id,
         name: account.name,
         color: account.color || null,
-        accountType: account.account_type === 'goal' ? 'goal' : 'regular',
+        accountType: account.account_type === 'goal' || account.account_type === 'credit'
+          ? account.account_type : 'regular',
         goalType: account.goal_type || null,
         goalTarget: account.goal_target ?? null,
         goalTargetDate: account.goal_target_date || null,
+        creditLimit: account.credit_limit ?? null,
+        statementBalance: account.statement_balance ?? null,
+        paymentDueDate: account.payment_due_date || null,
         transactions: rows.map((row) => ({
           id: row.id,
           date: row.date,

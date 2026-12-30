@@ -99,6 +99,110 @@ function getGoalProgress(account, asOfKey = getGoalReferenceDateKey()) {
   };
 }
 
+// Credit card accounts: the signed balance is unchanged (charges are
+// expenses, payments are transfers/income in), so a card in use sits
+// negative. Owed, available credit, and utilization are derived from the
+// balance and the credit limit; statement balance + payment due date are
+// stored fields the user updates each statement cycle.
+function isCreditAccount(account) {
+  return account?.accountType === "credit" && Number(account.creditLimit) > 0;
+}
+
+function creditUtilizationLevel(utilizationPercent) {
+  if (utilizationPercent > 80) return "bad";
+  if (utilizationPercent >= 30) return "warn";
+  return "good";
+}
+
+function getCreditStatus(account, asOfKey = getGoalReferenceDateKey()) {
+  const limit = Number(account?.creditLimit) || 0;
+  const balance = getAccountBalance(account, asOfKey);
+  const owed = Math.max(0, -balance);
+  const available = limit + balance;
+  const utilization = limit > 0 ? (owed / limit) * 100 : 0;
+  return {
+    balance,
+    owed,
+    limit,
+    available,
+    utilization,
+    fillPercent: Math.min(100, Math.max(0, utilization)),
+    level: creditUtilizationLevel(utilization),
+    asOfKey,
+    asOfLabel: formatGoalAsOf(asOfKey)
+  };
+}
+
+function formatCreditDueText(account, todayKey = toDateKey(new Date())) {
+  const statement = Number(account?.statementBalance);
+  const due = account?.paymentDueDate || null;
+  if (!Number.isFinite(statement) || statement <= 0 || !due) return "";
+  const label = new Date(`${due}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return due < todayKey
+    ? `${formatCurrency(statement)} was due ${label}`
+    : `${formatCurrency(statement)} due ${label}`;
+}
+
+function isCreditPaymentOverdue(account, todayKey = toDateKey(new Date())) {
+  return Number(account?.statementBalance) > 0
+    && Boolean(account?.paymentDueDate)
+    && account.paymentDueDate < todayKey;
+}
+
+// Sum of scheduled linked-transfer payments into a card between today and
+// its due date (inclusive), counting recurring occurrences. Used to avoid
+// reserving a statement payment twice when it is already scheduled.
+function scheduledCardPayments(account, fromKey, toKey) {
+  let total = 0;
+  const source = account && typeof activeAccountId !== "undefined" && account.id === activeAccountId
+    && typeof transactions !== "undefined" && Array.isArray(transactions)
+    ? transactions
+    : account?.transactions;
+  for (const txn of source || []) {
+    if (txn.isRecurringInstance || !txn.date || !txn.linkedTransactionId) continue;
+    const amount = Number(txn.amount || 0);
+    if (amount <= 0) continue;
+    if (!txn.recurrence || txn.recurrence === "one-time") {
+      if (txn.date >= fromKey && txn.date <= toKey) total += amount;
+      continue;
+    }
+    const excludedDates = new Set(txn.excludedDates || []);
+    const anchorDay = new Date(`${txn.date}T00:00:00`).getDate();
+    let occurrence = txn.date;
+    for (let guard = 0; guard < 10000 && occurrence && occurrence <= toKey; guard += 1) {
+      if (txn.recurrenceEndDate && occurrence > txn.recurrenceEndDate) break;
+      if (occurrence >= fromKey && !excludedDates.has(occurrence)) total += amount;
+      occurrence = getNextRecurrenceDate(occurrence, txn.recurrence, anchorDay);
+    }
+  }
+  return total;
+}
+
+// Statement payments coming due in the next `days` days that are not
+// already covered by a scheduled transfer into the card. A regular
+// account's Safe to Spend reserves this amount so it does not call money
+// spendable when a card payment is about to take it. Overdue statements
+// (due date already past) are not reserved; the card header flags them.
+function getCardPaymentReserve(days = 60, todayKey = toDateKey(new Date())) {
+  const end = new Date(`${todayKey}T00:00:00`);
+  end.setDate(end.getDate() + days);
+  const endKey = toDateKey(end);
+  const items = [];
+  let total = 0;
+  const list = typeof accounts !== "undefined" && Array.isArray(accounts) ? accounts : [];
+  for (const account of list) {
+    if (!isCreditAccount(account)) continue;
+    const statement = Number(account.statementBalance);
+    const due = account.paymentDueDate || null;
+    if (!Number.isFinite(statement) || statement <= 0 || !due) continue;
+    if (due < todayKey || due > endKey) continue;
+    if (scheduledCardPayments(account, todayKey, due) >= statement) continue;
+    items.push({ account, amount: statement, dueKey: due });
+    total += statement;
+  }
+  return { total, items };
+}
+
 // How many contribution dates fall from startKey through endKey inclusive
 // for a recurrence, assuming the first contribution is on startKey.
 function countContributionDates(startKey, endKey, recurrence) {
@@ -431,6 +535,8 @@ const firstNegativeBalanceBtn = document.getElementById("firstNegativeBalanceBtn
 const firstNegativeBalanceDisplay = document.getElementById("firstNegativeBalanceDisplay");
 const lowestAheadBtn = document.getElementById("lowestAheadBtn");
 const lowestAheadDisplay = document.getElementById("lowestAheadDisplay");
+const negativeWarningLabel = document.getElementById("negativeWarningLabel");
+const lowestAheadLabel = document.getElementById("lowestAheadLabel");
 const startingBalanceDisplay = document.getElementById("startingBalanceDisplay");
 const calendarWorkspace = document.getElementById("calendarWorkspace");
 const workspacePanels = document.getElementById("workspacePanels");
@@ -2278,7 +2384,10 @@ function getAccountMetaSnapshot() {
     account.accountType || "regular",
     account.goalType || null,
     account.goalTarget ?? null,
-    account.goalTargetDate || null
+    account.goalTargetDate || null,
+    account.creditLimit ?? null,
+    account.statementBalance ?? null,
+    account.paymentDueDate || null
   ]));
 }
 
@@ -2326,7 +2435,10 @@ function saveAccountsToAPI() {
         accountType: account.accountType || "regular",
         goalType: account.goalType || null,
         goalTarget: account.goalTarget ?? null,
-        goalTargetDate: account.goalTargetDate || null
+        goalTargetDate: account.goalTargetDate || null,
+        creditLimit: account.creditLimit ?? null,
+        statementBalance: account.statementBalance ?? null,
+        paymentDueDate: account.paymentDueDate || null
       };
       const snapshot = canonicalTransactionsSnapshot(account.transactions);
       if (savedTransactionSnapshots[account.id] !== snapshot) {
@@ -3210,7 +3322,7 @@ function getDailyTotalsMapForRange(startDate, endDate) {
   return totals;
 }
 
-function getFirstNegativeBalancePointForYear(year) {
+function getFirstNegativeBalancePointForYear(year, threshold = 0) {
   const yearStart = new Date(year, 0, 1);
   const yearEnd = new Date(year, 11, 31);
   // The warning is forward-looking: a negative day that has already passed
@@ -3231,7 +3343,7 @@ function getFirstNegativeBalancePointForYear(year) {
     const dateKey = toDateKey(day);
     runningBalance += yearTotals.get(dateKey) || 0;
 
-    if (runningBalance < 0) {
+    if (runningBalance < threshold) {
       return {
         dateKey,
         dayLabel: day.toLocaleDateString(undefined, { month: "long", day: "numeric" }),
@@ -3401,7 +3513,11 @@ function renderCalendar() {
     const dailyTotal = createAmountLine("daily-total", "Day", dayAmount);
     const balanceTotal = createAmountLine("balance-total", "Balance", dayBalance);
 
-    if (dayBalance < 0) {
+    const overdrawnThreshold = (() => {
+      const active = accounts.find((acc) => acc.id === activeAccountId);
+      return isCreditAccount(active) ? -Number(active.creditLimit) : 0;
+    })();
+    if (dayBalance < overdrawnThreshold) {
       day.classList.add("is-overdrawn");
     }
 
@@ -3413,7 +3529,30 @@ function renderCalendar() {
   monthChangeDisplay.textContent = formatCurrency(monthChange);
   if (currentAccountDisplay) {
     const activeAccount = accounts.find((acc) => acc.id === activeAccountId) || accounts[0];
-    if (activeAccount && isGoalAccount(activeAccount)) {
+    if (activeAccount && isCreditAccount(activeAccount)) {
+      const status = getCreditStatus(activeAccount);
+      const nameEl = document.createElement("span");
+      nameEl.textContent = activeAccount.name;
+      const progressEl = document.createElement("span");
+      progressEl.className = "current-account-goal-progress";
+      progressEl.textContent = `${formatCurrency(status.owed)} owed · ${formatCurrency(status.available)} available · ${Math.round(status.utilization)}% used${status.asOfLabel ? ` ${status.asOfLabel}` : ''}`;
+      const children = [createCreditIcon(activeAccount, status), nameEl, progressEl];
+      const dueText = formatCreditDueText(activeAccount);
+      if (dueText) {
+        const dueEl = document.createElement("span");
+        dueEl.className = `current-account-credit-due${isCreditPaymentOverdue(activeAccount) ? ' overdue' : ''}`;
+        dueEl.textContent = dueText;
+        children.push(dueEl);
+      }
+      const billsText = formatBillsSummaryText(getBillsSummary());
+      if (billsText) {
+        const billsEl = document.createElement("span");
+        billsEl.className = "current-account-bills";
+        billsEl.textContent = billsText;
+        children.push(billsEl);
+      }
+      currentAccountDisplay.replaceChildren(...children);
+    } else if (activeAccount && isGoalAccount(activeAccount)) {
       const progress = getGoalProgress(activeAccount);
       const nameEl = document.createElement("span");
       nameEl.textContent = activeAccount.name;
@@ -3457,7 +3596,15 @@ function renderCalendar() {
   endBalanceDisplay.textContent = formatCurrency(endOfMonthBalance);
   const endOfYearBalance = getBalanceBefore(`${year + 1}-01-01`);
   endOfYearBalanceDisplay.textContent = formatCurrency(endOfYearBalance);
-  const firstNegativePoint = getFirstNegativeBalancePointForYear(year);
+  const statsAccount = accounts.find((acc) => acc.id === activeAccountId) || accounts[0];
+  const statsIsCredit = isCreditAccount(statsAccount);
+  // On a credit card, negative is normal: the warning becomes the first
+  // projected day the balance drops below the credit limit.
+  const firstNegativePoint = getFirstNegativeBalancePointForYear(
+    year, statsIsCredit ? -Number(statsAccount.creditLimit) : 0);
+  if (negativeWarningLabel) {
+    negativeWarningLabel.textContent = statsIsCredit ? "Over-limit Warning" : "Negative Balance Warning";
+  }
 
   if (firstNegativeBalanceDisplay) {
     firstNegativeBalanceDisplay.textContent = firstNegativePoint
@@ -3471,25 +3618,53 @@ function renderCalendar() {
       firstNegativeBalanceBtn.dataset.targetDate = firstNegativePoint.dateKey;
       firstNegativeBalanceBtn.classList.remove("is-disabled");
       firstNegativeBalanceBtn.removeAttribute("aria-disabled");
-      firstNegativeBalanceBtn.title = `Go to ${firstNegativePoint.dateKey}`;
+      firstNegativeBalanceBtn.title = statsIsCredit
+        ? `Projected to go over the ${formatCurrency(statsAccount.creditLimit)} limit on ${firstNegativePoint.dateKey}. Go to that day`
+        : `Go to ${firstNegativePoint.dateKey}`;
     } else {
       delete firstNegativeBalanceBtn.dataset.targetDate;
       firstNegativeBalanceBtn.classList.add("is-disabled");
       firstNegativeBalanceBtn.setAttribute("aria-disabled", "true");
-      firstNegativeBalanceBtn.title = `No negative balance day found in ${year}`;
+      firstNegativeBalanceBtn.title = statsIsCredit
+        ? `No projected over-limit day found in ${year}`
+        : `No negative balance day found in ${year}`;
     }
   }
 
   const lowestAhead = getLowestBalanceAhead(60);
-  if (lowestAheadDisplay && lowestAhead) {
-    lowestAheadDisplay.textContent = `${formatCurrency(lowestAhead.balance)} · ${lowestAhead.dayLabel}`;
-    lowestAheadDisplay.className = lowestAhead.balance < 0 ? "negative" : "positive";
+  if (lowestAheadLabel) {
+    lowestAheadLabel.textContent = statsIsCredit ? "Available Credit (60 days)" : "Safe to Spend (60 days)";
   }
-  if (lowestAheadBtn && lowestAhead) {
-    lowestAheadBtn.dataset.targetDate = lowestAhead.dateKey;
-    lowestAheadBtn.title = lowestAhead.balance >= 0
-      ? `Lowest projected balance in the next 60 days: ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}. Spending up to that amount today keeps the projection at or above zero. Click to go to that day.`
-      : `Projected balance drops to ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}, so there is no safe-to-spend cushion in the next 60 days. Click to go to that day.`;
+  if (lowestAheadDisplay && lowestAhead) {
+    if (statsIsCredit) {
+      // Headroom left at the lowest projected point in the window.
+      const availableAhead = Number(statsAccount.creditLimit) + lowestAhead.balance;
+      lowestAheadDisplay.textContent = `${formatCurrency(availableAhead)} · ${lowestAhead.dayLabel}`;
+      lowestAheadDisplay.className = availableAhead < 0 ? "negative" : "positive";
+      if (lowestAheadBtn) {
+        lowestAheadBtn.dataset.targetDate = lowestAhead.dateKey;
+        lowestAheadBtn.title = availableAhead >= 0
+          ? `Available credit at the lowest projected point in the next 60 days: ${formatCurrency(availableAhead)} on ${lowestAhead.dateKey} (${formatCurrency(Math.max(0, -lowestAhead.balance))} owed of the ${formatCurrency(statsAccount.creditLimit)} limit). Click to go to that day.`
+          : `Projected to be ${formatCurrency(-availableAhead)} over the ${formatCurrency(statsAccount.creditLimit)} limit on ${lowestAhead.dateKey}. Click to go to that day.`;
+      }
+    } else {
+      // Regular accounts reserve upcoming card statement payments that are
+      // not already scheduled, so Safe to Spend does not promise money a
+      // card payment is about to take. Goal accounts are unchanged.
+      const reserve = isGoalAccount(statsAccount) ? { total: 0, items: [] } : getCardPaymentReserve(60);
+      const safeToSpend = lowestAhead.balance - reserve.total;
+      lowestAheadDisplay.textContent = `${formatCurrency(safeToSpend)} · ${lowestAhead.dayLabel}`;
+      lowestAheadDisplay.className = safeToSpend < 0 ? "negative" : "positive";
+      if (lowestAheadBtn) {
+        lowestAheadBtn.dataset.targetDate = lowestAhead.dateKey;
+        const reserveNote = reserve.total > 0
+          ? ` Reserves ${reserve.items.map((item) => `${formatCurrency(item.amount)} for ${item.account.name} due ${item.dueKey}`).join(", ")} (not yet scheduled as a transfer).`
+          : "";
+        lowestAheadBtn.title = (safeToSpend >= 0
+          ? `Lowest projected balance in the next 60 days: ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}. Spending up to ${formatCurrency(safeToSpend)} today keeps the projection at or above zero. Click to go to that day.`
+          : `Projected balance drops to ${formatCurrency(lowestAhead.balance)} on ${lowestAhead.dateKey}, so there is no safe-to-spend cushion in the next 60 days. Click to go to that day.`) + reserveNote;
+      }
+    }
   }
 
   monthChangeDisplay.className = monthChange === 0 ? "" : monthChange > 0 ? "positive" : "negative";
@@ -3891,6 +4066,22 @@ function createGoalIcon(account, progress) {
   return wrap;
 }
 
+// The credit-card icon in a circle, filling from the bottom as utilization
+// rises: green under 30% used, amber 30-80%, red over 80%.
+function createCreditIcon(account, status) {
+  const wrap = document.createElement('div');
+  wrap.className = `goal-icon-wrap credit-icon-wrap credit-level-${status.level}`;
+  wrap.title = `Credit card: ${formatCurrency(status.owed)} owed of ${formatCurrency(status.limit)} limit (${Math.round(status.utilization)}% used), ${formatCurrency(status.available)} available${status.asOfLabel ? ` ${status.asOfLabel}` : ''}`;
+  const stack = document.createElement('span');
+  stack.className = 'goal-icon-stack';
+  stack.appendChild(FiCalUI.icon('credit-card', 'goal-icon goal-icon-outline'));
+  const filledIcon = FiCalUI.icon('credit-card', 'goal-icon goal-icon-filled credit-icon-filled');
+  filledIcon.style.clipPath = `inset(${100 - status.fillPercent}% 0 0 0)`;
+  stack.appendChild(filledIcon);
+  wrap.appendChild(stack);
+  return wrap;
+}
+
 function renderAccounts() {
   if (!accountsList) return;
 
@@ -3915,11 +4106,16 @@ function renderAccounts() {
     }
 
     const goal = isGoalAccount(account);
+    const credit = isCreditAccount(account);
     const progress = goal ? getGoalProgress(account) : null;
+    const creditStatus = credit ? getCreditStatus(account) : null;
     if (goal) {
       li.classList.add('goal-account');
       if (progress.percent >= 100) li.classList.add('goal-complete');
       li.appendChild(createGoalIcon(account, progress));
+    } else if (credit) {
+      li.classList.add('credit-account');
+      li.appendChild(createCreditIcon(account, creditStatus));
     } else if (account.color) {
       const colorIndicator = document.createElement('div');
       colorIndicator.className = 'account-color-indicator';
@@ -3935,7 +4131,7 @@ function renderAccounts() {
     nameSpan.textContent = account.name;
     mainSpan.appendChild(nameSpan);
 
-    if (!goal) {
+    if (!goal && !credit) {
       const balanceAccount = account.id === activeAccountId
         ? { ...account, transactions }
         : account;
@@ -3945,6 +4141,30 @@ function renderAccounts() {
       balanceText.textContent = formatCurrency(balanceToday);
       balanceText.title = `Balance today: ${formatCurrency(balanceToday)}`;
       mainSpan.appendChild(balanceText);
+    }
+
+    if (credit) {
+      const progressText = document.createElement('span');
+      progressText.className = 'goal-progress-text credit-progress-text';
+      progressText.textContent = `${formatCurrencyCompact(creditStatus.owed)} owed of ${formatCurrencyCompact(creditStatus.limit)} · ${Math.round(creditStatus.utilization)}% used${creditStatus.asOfLabel ? ` ${creditStatus.asOfLabel}` : ''}`;
+      progressText.title = `${formatCurrency(creditStatus.owed)} owed of ${formatCurrency(creditStatus.limit)} limit${creditStatus.asOfLabel ? ` ${creditStatus.asOfLabel}` : ''}`;
+      mainSpan.appendChild(progressText);
+
+      const availableText = document.createElement('span');
+      availableText.className = `credit-available-text${creditStatus.available < 0 ? ' negative' : ''}`;
+      const dueText = formatCreditDueText(account);
+      availableText.textContent = `${formatCurrencyCompact(creditStatus.available)} available${dueText ? ` · ${dueText}` : ''}`;
+      availableText.title = `${formatCurrency(creditStatus.available)} available credit${dueText ? ` · ${dueText}` : ''}`;
+      if (isCreditPaymentOverdue(account)) availableText.classList.add('overdue');
+      mainSpan.appendChild(availableText);
+
+      const track = document.createElement('span');
+      track.className = 'goal-track';
+      const fillBar = document.createElement('span');
+      fillBar.className = `goal-fill credit-fill credit-level-${creditStatus.level}`;
+      fillBar.style.width = `${creditStatus.fillPercent}%`;
+      track.appendChild(fillBar);
+      mainSpan.appendChild(track);
     }
 
     if (goal) {
@@ -3969,11 +4189,11 @@ function renderAccounts() {
     renameBtn.className = 'rename-account-btn';
     renameBtn.type = 'button';
     renameBtn.appendChild(FiCalUI.icon('edit'));
-    renameBtn.title = goal ? 'Edit goal' : 'Rename account';
-    renameBtn.setAttribute('aria-label', goal ? `Edit goal ${account.name}` : `Rename account ${account.name}`);
+    renameBtn.title = goal ? 'Edit goal' : credit ? 'Edit credit card' : 'Rename account';
+    renameBtn.setAttribute('aria-label', goal ? `Edit goal ${account.name}` : credit ? `Edit credit card ${account.name}` : `Rename account ${account.name}`);
     renameBtn.onclick = (e) => {
       e.stopPropagation();
-      if (goal) {
+      if (goal || credit) {
         openGoalAccountModal(account);
       } else {
         renameAccount(account.id);
@@ -3997,7 +4217,8 @@ function renderAccounts() {
 
     // Goal accounts are savings buckets, not the primary spending account,
     // and the sidebar is tight with the icon and progress, so no star here.
-    if (index > 0 && !goal) {
+    // Credit cards get no star either.
+    if (index > 0 && !goal && !credit) {
       const setPrimaryBtn = document.createElement('button');
       setPrimaryBtn.className = 'set-primary-btn';
       setPrimaryBtn.type = 'button';
@@ -4073,6 +4294,7 @@ function renderAccounts() {
     let total = 0;
     let regularTotal = 0;
     let goalTotal = 0;
+    let cardTotal = 0;
     for (const account of accounts) {
       const balanceAccount = account.id === activeAccountId
         ? { ...account, transactions }
@@ -4080,6 +4302,7 @@ function renderAccounts() {
       const balance = getAccountBalance(balanceAccount, todayKey);
       total += balance;
       if (isGoalAccount(account)) goalTotal += balance;
+      else if (isCreditAccount(account)) cardTotal += balance;
       else regularTotal += balance;
     }
     netWorthEl.replaceChildren();
@@ -4091,9 +4314,10 @@ function renderAccounts() {
     value.textContent = formatCurrency(total);
     const detail = document.createElement('span');
     detail.className = 'net-worth-detail';
-    detail.textContent = goalTotal !== 0
-      ? `Accounts ${formatCurrency(regularTotal)} · Goals ${formatCurrency(goalTotal)}`
-      : `Accounts ${formatCurrency(regularTotal)}`;
+    const detailParts = [`Accounts ${formatCurrency(regularTotal)}`];
+    if (goalTotal !== 0) detailParts.push(`Goals ${formatCurrency(goalTotal)}`);
+    if (cardTotal !== 0) detailParts.push(`Cards ${formatCurrency(cardTotal)}`);
+    detail.textContent = detailParts.join(' · ');
     netWorthEl.append(label, value, detail);
   }
 
@@ -4199,23 +4423,28 @@ function addAccount() {
   openGoalAccountModal(null);
 }
 
-// Create a regular or Budget / Goal account, or edit an existing goal.
-// A goal account is a normal account in the sidebar plus a goal type
-// (which picks its icon), a target amount, and an optional target date.
+// Create a regular, Budget / Goal, or credit card account, or edit an
+// existing goal or card. A goal account is a normal account in the sidebar
+// plus a goal type (which picks its icon), a target amount, and an optional
+// target date. A credit card adds a credit limit, an optional statement
+// balance, and an optional payment due date; charges are expenses and
+// payments are transfers in, so the signed balance reads as amount owed.
 function openGoalAccountModal(existingAccount) {
   const editing = Boolean(existingAccount);
-  let accountType = editing ? "goal" : "regular";
+  const editingCredit = editing && existingAccount.accountType === "credit";
+  let accountType = editing ? (editingCredit ? "credit" : "goal") : "regular";
   let selectedGoalType = existingAccount?.goalType || "savings";
 
   const modal = document.createElement('div');
   modal.className = 'color-picker-modal goal-account-modal';
   modal.innerHTML = `
-    <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="${editing ? 'Edit goal' : 'Add account'}">
-      <h3>${editing ? 'Edit Budget / Goal' : 'Add Account'}</h3>
+    <div class="color-picker-content goal-account-content" role="dialog" aria-modal="true" aria-label="${editing ? (editingCredit ? 'Edit credit card' : 'Edit goal') : 'Add account'}">
+      <h3>${editing ? (editingCredit ? 'Edit Credit Card' : 'Edit Budget / Goal') : 'Add Account'}</h3>
       ${editing ? '' : `
       <div class="goal-type-toggle" role="group" aria-label="Account type">
         <button type="button" data-account-type="regular">Regular account</button>
         <button type="button" data-account-type="goal">Budget / Goal</button>
+        <button type="button" data-account-type="credit">Credit Card</button>
       </div>`}
       <label class="goal-field">
         <span>Name</span>
@@ -4240,10 +4469,30 @@ function openGoalAccountModal(existingAccount) {
         <p class="goal-plan-hint" aria-live="polite"></p>
         <p class="goal-hint">Add money by transferring from another account or adding income here. The icon fills up as you get closer to the target. After creating the goal, use Auto-transfer in the header to set up recurring contributions.</p>
       </div>
+      <div class="credit-fields">
+        <label class="goal-field">
+          <span>Credit limit</span>
+          <input type="number" class="credit-limit-input" min="0.01" step="0.01" placeholder="e.g. 5000" />
+        </label>
+        ${editing ? '' : `
+        <label class="goal-field">
+          <span>Current amount owed (optional)</span>
+          <input type="number" class="credit-owed-input" min="0" step="0.01" placeholder="0.00" />
+        </label>`}
+        <label class="goal-field">
+          <span>Statement balance (optional)</span>
+          <input type="number" class="credit-statement-input" min="0" step="0.01" placeholder="0.00" />
+        </label>
+        <label class="goal-field">
+          <span>Payment due date (optional)</span>
+          <input type="date" class="credit-due-input" />
+        </label>
+        <p class="goal-hint">Add charges as expenses on this account and payments as transfers in from checking. The sidebar shows amount owed, available credit, and percent of the limit used. Update the statement balance and due date each statement cycle.</p>
+      </div>
       <p class="goal-error" aria-live="polite"></p>
       <div class="color-picker-actions">
         <button type="button" class="btn-secondary goal-cancel-btn">Cancel</button>
-        <button type="button" class="btn-primary goal-save-btn">${editing ? 'Save goal' : 'Create account'}</button>
+        <button type="button" class="btn-primary goal-save-btn">${editing ? (editingCredit ? 'Save card' : 'Save goal') : 'Create account'}</button>
       </div>
     </div>
   `;
@@ -4251,6 +4500,11 @@ function openGoalAccountModal(existingAccount) {
 
   const nameInput = modal.querySelector('.goal-name-input');
   const goalFields = modal.querySelector('.goal-fields');
+  const creditFields = modal.querySelector('.credit-fields');
+  const creditLimitInput = modal.querySelector('.credit-limit-input');
+  const creditOwedInput = modal.querySelector('.credit-owed-input');
+  const creditStatementInput = modal.querySelector('.credit-statement-input');
+  const creditDueInput = modal.querySelector('.credit-due-input');
   const targetInput = modal.querySelector('.goal-target-input');
   const startingInput = modal.querySelector('.goal-starting-input');
   const dateInputEl = modal.querySelector('.goal-date-input');
@@ -4260,6 +4514,9 @@ function openGoalAccountModal(existingAccount) {
   nameInput.value = existingAccount?.name || '';
   targetInput.value = existingAccount?.goalTarget ?? '';
   dateInputEl.value = existingAccount?.goalTargetDate || '';
+  creditLimitInput.value = existingAccount?.creditLimit ?? '';
+  creditStatementInput.value = existingAccount?.statementBalance ?? '';
+  creditDueInput.value = existingAccount?.paymentDueDate || '';
 
   // One button per goal type, each with its own icon.
   for (const type of GOAL_TYPES) {
@@ -4291,6 +4548,7 @@ function openGoalAccountModal(existingAccount) {
 
   function refreshAccountType() {
     goalFields.style.display = accountType === 'goal' ? '' : 'none';
+    creditFields.style.display = accountType === 'credit' ? '' : 'none';
     modal.querySelectorAll('[data-account-type]').forEach((btn) => {
       const selected = btn.dataset.accountType === accountType;
       btn.classList.toggle('selected', selected);
@@ -4298,6 +4556,9 @@ function openGoalAccountModal(existingAccount) {
     });
     if (accountType === 'goal' && !nameInput.value.trim()) {
       nameInput.placeholder = `e.g. ${goalTypeInfo(selectedGoalType).label}`;
+    }
+    if (accountType === 'credit' && !nameInput.value.trim()) {
+      nameInput.placeholder = 'e.g. Visa card';
     }
   }
 
@@ -4320,27 +4581,55 @@ function openGoalAccountModal(existingAccount) {
 
   modal.querySelector('.goal-save-btn').onclick = () => {
     const name = nameInput.value.trim()
-      || (accountType === 'goal' ? goalTypeInfo(selectedGoalType).label : `Account ${accounts.length + 1}`);
+      || (accountType === 'goal' ? goalTypeInfo(selectedGoalType).label
+        : accountType === 'credit' ? 'Credit card' : `Account ${accounts.length + 1}`);
     const goalTarget = Number(targetInput.value);
     const startingAmount = startingInput ? Number(startingInput.value || 0) : 0;
+    const creditLimit = Number(creditLimitInput.value);
+    const owedAmount = creditOwedInput ? Number(creditOwedInput.value || 0) : 0;
+    const statementRaw = creditStatementInput.value.trim();
+    const statementBalance = statementRaw === '' ? null : Number(statementRaw);
 
     if (accountType === 'goal' && (!Number.isFinite(goalTarget) || goalTarget <= 0)) {
       errorEl.textContent = 'Enter a target amount above zero.';
       targetInput.focus();
       return;
     }
-    if (!Number.isFinite(startingAmount) || startingAmount < 0) {
+    if (accountType === 'goal' && (!Number.isFinite(startingAmount) || startingAmount < 0)) {
       errorEl.textContent = 'Starting amount cannot be negative.';
       startingInput?.focus();
+      return;
+    }
+    if (accountType === 'credit' && (!Number.isFinite(creditLimit) || creditLimit <= 0)) {
+      errorEl.textContent = 'Enter a credit limit above zero.';
+      creditLimitInput.focus();
+      return;
+    }
+    if (accountType === 'credit' && (!Number.isFinite(owedAmount) || owedAmount < 0)) {
+      errorEl.textContent = 'Amount owed cannot be negative.';
+      creditOwedInput?.focus();
+      return;
+    }
+    if (accountType === 'credit' && statementBalance !== null
+      && (!Number.isFinite(statementBalance) || statementBalance < 0)) {
+      errorEl.textContent = 'Statement balance cannot be negative.';
+      creditStatementInput.focus();
       return;
     }
 
     if (editing) {
       existingAccount.name = name;
-      existingAccount.accountType = 'goal';
-      existingAccount.goalType = selectedGoalType;
-      existingAccount.goalTarget = goalTarget;
-      existingAccount.goalTargetDate = dateInputEl.value || null;
+      if (editingCredit) {
+        existingAccount.accountType = 'credit';
+        existingAccount.creditLimit = creditLimit;
+        existingAccount.statementBalance = statementBalance;
+        existingAccount.paymentDueDate = creditDueInput.value || null;
+      } else {
+        existingAccount.accountType = 'goal';
+        existingAccount.goalType = selectedGoalType;
+        existingAccount.goalTarget = goalTarget;
+        existingAccount.goalTargetDate = dateInputEl.value || null;
+      }
       saveAccounts();
       closeModal();
       render();
@@ -4354,8 +4643,28 @@ function openGoalAccountModal(existingAccount) {
       accountType,
       goalType: accountType === 'goal' ? selectedGoalType : null,
       goalTarget: accountType === 'goal' ? goalTarget : null,
-      goalTargetDate: accountType === 'goal' ? (dateInputEl.value || null) : null
+      goalTargetDate: accountType === 'goal' ? (dateInputEl.value || null) : null,
+      creditLimit: accountType === 'credit' ? creditLimit : null,
+      statementBalance: accountType === 'credit' ? statementBalance : null,
+      paymentDueDate: accountType === 'credit' ? (creditDueInput.value || null) : null
     };
+
+    if (accountType === 'credit' && owedAmount > 0) {
+      newAccount.transactions.push({
+        id: generateUuid(),
+        date: toDateKey(new Date()),
+        description: 'Starting balance owed',
+        payee: '',
+        notes: '',
+        amount: -owedAmount,
+        color: null,
+        recurrence: 'one-time',
+        recurrenceEndDate: null,
+        moveWeekendToFriday: false,
+        linkedTransactionId: null,
+        linkedAccountId: null
+      });
+    }
 
     if (accountType === 'goal' && startingAmount > 0) {
       newAccount.transactions.push({
@@ -4466,7 +4775,7 @@ function openGoalAutoTransferModal(goalAccount) {
     option.textContent = acc.name;
     sourceSelect.appendChild(option);
   }
-  const primary = sourceAccounts.find((acc) => !isGoalAccount(acc)) || sourceAccounts[0];
+  const primary = sourceAccounts.find((acc) => !isGoalAccount(acc) && !isCreditAccount(acc)) || sourceAccounts[0];
   sourceSelect.value = primary.id;
 
   const frequencySelect = modal.querySelector('.goal-auto-frequency');

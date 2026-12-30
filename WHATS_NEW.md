@@ -1,6 +1,22 @@
 # What's New
 
-## Latest Updates (v1.8.0)
+## Latest Updates (v1.9.0)
+
+**Credit Cards:**
+- **Credit card accounts.** Adding an account now also offers **Credit Card**, with a credit limit, current amount owed, and optional statement balance and payment due date. Charges are expenses and payments are transfers in from checking.
+- The sidebar shows what you owe, your available credit, and the percent of the limit used, with the card icon filling up as you use more — green under 30%, amber 30-80%, red over 80%. Click ahead on the calendar to preview what you will owe by then.
+- On a card, the Negative Balance Warning becomes an **Over-limit Warning** and Safe to Spend becomes **Available Credit (60 days)**.
+- Your checking account's Safe to Spend now reserves an upcoming statement payment, unless you have already scheduled a transfer to the card that covers it.
+- Net worth subtracts what you owe on cards, shown separately as Cards.
+
+**Also in this release:**
+- **In-app User Guide** with screenshots, linked from the top bar.
+- **Recurring What-if:** test a repeating expense or income, with an optional end date.
+- **Compact Edit Transaction** dialog — two columns, fits without scrolling.
+- Account names in the sidebar are larger and wrap instead of truncating, and goal progress updates immediately when you add a transaction.
+- Fixed the phone screen stretching wider than the display when adding a transaction.
+
+## Previous Updates (v1.8.0)
 
 **Goals & Planning:**
 - **Budget / Goal accounts.** Create a goal (Savings, Vacation, Car, Home, Emergency fund, Debt payoff, Budget envelope, Education, Gift, or Custom) and it appears in the sidebar with its own icon that fills up as you save. Click ahead on the calendar to preview how full it will be.

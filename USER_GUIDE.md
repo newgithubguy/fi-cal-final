@@ -95,7 +95,7 @@ Each account has its own calendar, transactions and notes.
 ### Create an account
 
 1. In the left sidebar, click **+** (Add new account).
-2. Type a name and confirm.
+2. Choose **Regular account**, **Budget / Goal**, or **Credit Card**, type a name, and fill in that type's fields. A credit card needs its credit limit; current amount owed, statement balance, and payment due date are optional.
 3. Click the account name to switch to it. The **Current Account** label shows which one is active.
 
 ### Manage accounts
@@ -174,6 +174,7 @@ A matching transaction with the opposite amount is created in the other account.
 - **Safe to Spend (60 days)** shows the lowest projected balance over the next 60 days and the day it happens. When it is positive, that amount could be spent today without the projection dropping below zero in that window. Click it to jump to the low day.
 - **What-if** (top of the calendar) tests a hypothetical expense or income without saving it, showing the balance and 60-day low before/after and whether it would go negative. **Subscriptions** lists all recurring expenses with monthly/yearly costs and next due dates. The sidebar shows each regular account's balance today and a **Net worth (today)** total.
 - **Mark paid** on a transaction checks off that occurrence (income reads **Mark received**). Paid items get a green Paid badge; unpaid bills past their date get a red Overdue badge and a red marker on the calendar day, and the Current Account header summarizes overdue and next-7-days bills. Each month of a recurring bill is checked off separately.
+- **Credit card accounts** show amount owed, available credit, and percent of the limit used in the sidebar (green under 30% used, amber 30-80%, red over 80%), plus the statement amount and due date when set. Add charges as expenses and payments as transfers in from checking, and update the statement balance and due date each statement cycle (pencil button). On a card, **Negative Balance Warning** becomes **Over-limit Warning** and **Safe to Spend** becomes **Available Credit (60 days)**. A regular account's Safe to Spend reserves an upcoming statement payment unless it is already scheduled as a transfer.
 - **Budget / Goal accounts** show a filling icon and progress in the sidebar. With a target date, the header also shows whether scheduled deposits are on track or the extra amount needed per month, two weeks, or week; **Auto-transfer** there creates that recurring transfer from another account.
 - The right-hand panels list the previous, current and following month. Click a row to jump to that date.
 

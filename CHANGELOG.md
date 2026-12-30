@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2026-12-30 (v1.9.0)
+
+### Added
+- **Credit card accounts.** Adding an account now also offers **Credit Card**, with a credit limit, current amount owed, and optional statement balance and payment due date. Charges are expenses and payments are transfers in; the sidebar shows amount owed, available credit, and percent of the limit used with a filling card icon (green under 30% used, amber 30-80%, red over 80%), following the calendar like goals. On a card, the Negative Balance Warning becomes an **Over-limit Warning** and Safe to Spend becomes **Available Credit (60 days)**. A regular account's Safe to Spend reserves upcoming statement payments that are not already scheduled as a transfer. Net worth subtracts card balances and breaks them out as Cards. Credit fields are included in the JSON export.
+- **In-app User Guide** (`guide.html`, embedded screenshots) linked from the top bar, including a credit card accounts section.
+- **Recurring What-if:** the What-if dialog accepts a recurrence frequency and optional end date.
 
 ### Fixed
+- **Compact Edit Transaction dialog:** two-column layout, narrower card, empty hint lines collapse; fits without scrolling on desktop and stays short on phones.
+- Fixed iOS Safari auto-zoom stretching the Add Transaction screen wider than the phone display (16px form controls on mobile).
 - Account names in the left panel are larger, bolder, and wrap instead of truncating; the panel is wider and action buttons no longer squeeze the name.
 - Goal/budget progress now updates immediately when a transaction is added, instead of waiting for the next save or day click.
 
