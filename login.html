@@ -63,6 +63,29 @@
       border: 1px solid rgba(255, 255, 255, 0.28);
       box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
     }
+    .login-video {
+      margin: 0 0 1.25rem;
+    }
+    .login-video h3 {
+      margin: 0 0 0.5rem;
+      font-size: 1.05rem;
+    }
+    .login-video-frame {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 14px 30px rgba(0, 0, 0, 0.35);
+      background: #000;
+    }
+    .login-video-frame iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
     .login-footer {
       grid-column: 1 / -1;
       text-align: center;
@@ -329,6 +352,12 @@
     <h2>Plan your money, day by day</h2>
     <p class="login-intro-lead">A finance calendar that shows what's coming, so you always know where your balance is headed.</p>
     <img class="login-preview" src="login-preview.svg?v=1.9.0" width="1200" height="760" alt="Fi-Cal calendar with goal accounts, net worth, Safe to Spend, What-if and Subscriptions" />
+    <div class="login-video">
+      <h3>Watch the Fi-Cal demo</h3>
+      <div class="login-video-frame">
+        <iframe src="https://www.youtube-nocookie.com/embed/sy-LjgzpW_s" title="Fi-Cal Demo Video" loading="lazy" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+      </div>
+    </div>
     <ul class="feature-list">
       <li>
         <span class="feature-icon"><svg class="icon" aria-hidden="true"><use href="icons.svg#calendar"></use></svg></span>
