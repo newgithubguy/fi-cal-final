@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Admin site activity.** The Admin console shows who's online (real app activity in the last 10 minutes, not login sessions) with a safe-to-bring-down banner for updates, auto-refreshing every 30 seconds. Activity is a per-user timestamp only (`users.last_active_at`), stamped on authenticated API requests at most once a minute.
+
 ## 2026-12-30 (v1.9.0)
 
 ### Added

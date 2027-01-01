@@ -118,6 +118,23 @@ app.use(session({
   }
 }));
 
+// Site activity: stamp last_active_at on authenticated API requests so the
+// Admin console can show who is online before a deploy. Timestamp only, no
+// page or content details. Writes throttled to once a minute per user.
+const lastActivityWriteByUser = new Map();
+app.use((req, res, next) => {
+  const userId = req.session && req.session.userId;
+  if (userId && req.path.startsWith('/api/')) {
+    const now = Date.now();
+    if (now - (lastActivityWriteByUser.get(userId) || 0) >= 60000) {
+      lastActivityWriteByUser.set(userId, now);
+      dbRun('UPDATE users SET last_active_at = ? WHERE id = ?', [new Date(now).toISOString(), userId])
+        .catch(() => { /* activity stamp is best-effort */ });
+    }
+  }
+  next();
+});
+
 // Always revalidate app shell assets so deployments pick up latest UI changes.
 app.use((req, res, next) => {
   if (req.method === 'GET' && !req.path.startsWith('/api/')) {
@@ -225,6 +242,7 @@ function initializeDatabase() {
         username TEXT UNIQUE NOT NULL,
         password_hash TEXT NOT NULL,
         is_admin INTEGER NOT NULL DEFAULT 0,
+        last_active_at TEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP
       )
     `);
@@ -456,6 +474,11 @@ async function migrateLegacySchema() {
   if (!userColumnNames.has('is_admin')) {
     await dbRun('ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
     console.log('Migration: added users.is_admin');
+  }
+
+  if (!userColumnNames.has('last_active_at')) {
+    await dbRun('ALTER TABLE users ADD COLUMN last_active_at TEXT');
+    console.log('Migration: added users.last_active_at');
   }
 
   if (!userColumnNames.has('email')) {
@@ -1495,6 +1518,44 @@ app.post('/api/admin/smtp/test', requireAdmin, async (req, res) => {
   } catch (error) {
     console.error('SMTP test error:', error.message);
     res.status(502).json({ error: `Could not send test email: ${error.message}` });
+  }
+});
+
+app.get('/api/admin/activity', requireAdmin, async (req, res) => {
+  try {
+    const now = Date.now();
+    const onlineWindowMs = 10 * 60 * 1000;
+    const rows = await dbAll(
+      'SELECT id, username, first_name, last_name, is_admin, last_active_at FROM users'
+    );
+    const users = rows.map((user) => {
+      const lastActiveMs = user.last_active_at ? Date.parse(user.last_active_at) : NaN;
+      const hasActivity = Number.isFinite(lastActiveMs);
+      return {
+        id: user.id,
+        username: user.username,
+        name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username,
+        isAdmin: Boolean(user.is_admin),
+        isCurrentUser: user.id === req.session.userId,
+        lastActiveAt: hasActivity ? new Date(lastActiveMs).toISOString() : null,
+        minutesAgo: hasActivity ? Math.max(0, Math.floor((now - lastActiveMs) / 60000)) : null,
+        online: hasActivity && now - lastActiveMs <= onlineWindowMs
+      };
+    }).sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return (b.lastActiveAt || '').localeCompare(a.lastActiveAt || '');
+    });
+    const activeCount = users.filter((u) => u.online && !u.isCurrentUser).length;
+    res.json({
+      users,
+      activeCount,
+      safeToDeploy: activeCount === 0,
+      onlineWindowMinutes: 10,
+      serverTime: new Date(now).toISOString()
+    });
+  } catch (error) {
+    console.error('Admin activity error:', error);
+    res.status(500).json({ error: 'Failed to load site activity' });
   }
 });
 

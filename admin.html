@@ -6,7 +6,7 @@
   <title>Admin Console - Finance Calendar</title>
   <link rel="icon" type="image/png" href="build/icon.png" />
   <link rel="shortcut icon" href="build/icon.ico" />
-  <link rel="stylesheet" href="styles.css?v=1.8.11" />
+  <link rel="stylesheet" href="styles.css?v=1.8.15" />
   <script src="ui.js?v=1.8.9"></script>
 </head>
 <body class="admin-page">
@@ -23,6 +23,21 @@
         <a href="/index.html" class="back-link"><svg class="icon" aria-hidden="true"><use href="icons.svg#arrow-left"></use></svg>Back to App</a>
       </div>
     </header>
+
+    <section class="card admin-layout admin-activity-layout">
+      <section class="admin-panel admin-panel-wide">
+        <div class="admin-section-header">
+          <div>
+            <p class="admin-eyebrow">Site Activity</p>
+            <h2>Who's online</h2>
+          </div>
+          <button id="refreshActivityBtn" type="button" class="back-link">Refresh</button>
+        </div>
+        <p id="activityBanner" class="activity-banner" aria-live="polite">Checking activity...</p>
+        <div id="activityList" class="activity-list"></div>
+        <p class="admin-user-meta">Based on real app activity in the last 10 minutes, not login sessions (which can last 7 days). Refreshes automatically every 30 seconds.</p>
+      </section>
+    </section>
 
     <section class="card admin-layout">
       <section class="admin-panel">
@@ -260,6 +275,6 @@
     </section>
   </main>
 
-  <script src="admin.js"></script>
+  <script src="admin.js?v=1.8.15"></script>
 </body>
 </html>

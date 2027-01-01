@@ -28,6 +28,9 @@ const usersTableBody = document.getElementById("usersTableBody");
 const adminMessage = document.getElementById("adminMessage");
 const refreshUsersBtn = document.getElementById("refreshUsersBtn");
 const adminUsernameDisplay = document.getElementById("adminUsernameDisplay");
+const activityBanner = document.getElementById("activityBanner");
+const activityList = document.getElementById("activityList");
+const refreshActivityBtn = document.getElementById("refreshActivityBtn");
 
 function setMessage(message, type = "info") {
   adminMessage.textContent = message;
@@ -585,6 +588,67 @@ document.getElementById("fullBackupForm").addEventListener("submit", async (even
   }
 });
 
+
+function formatActivityAgo(user) {
+  if (user.minutesAgo === null || user.minutesAgo === undefined) {
+    return "never active yet";
+  }
+  if (user.minutesAgo < 1) return "active just now";
+  if (user.minutesAgo === 1) return "active 1 min ago";
+  if (user.minutesAgo < 60) return `active ${user.minutesAgo} min ago`;
+  const hours = Math.floor(user.minutesAgo / 60);
+  if (hours < 24) return `active ${hours} hr ago`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? "active 1 day ago" : `active ${days} days ago`;
+}
+
+async function loadActivity() {
+  if (!activityBanner || !activityList) return;
+  try {
+    const response = await fetch(`${API_BASE_URL}/admin/activity`, { credentials: "include" });
+    if (!response.ok) throw new Error("Failed to load site activity");
+    const data = await response.json();
+
+    activityBanner.classList.toggle("is-safe", Boolean(data.safeToDeploy));
+    activityBanner.classList.toggle("is-busy", !data.safeToDeploy);
+    activityBanner.textContent = data.safeToDeploy
+      ? "Safe to bring down \u2014 nobody else active in the last 10 minutes."
+      : `${data.activeCount} user${data.activeCount === 1 ? "" : "s"} active \u2014 wait or warn them before updating.`;
+
+    activityList.replaceChildren();
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    for (const user of data.users) {
+      const recent = user.lastActiveAt && Date.parse(user.lastActiveAt) >= dayAgo;
+      if (!user.online && !recent && user.minutesAgo !== null) continue;
+      const row = document.createElement("div");
+      row.className = `activity-row${user.online ? " is-online" : " is-recent"}`;
+      const dot = document.createElement("span");
+      dot.className = "activity-dot";
+      const name = document.createElement("span");
+      name.className = "activity-name";
+      name.textContent = user.name + (user.isCurrentUser ? " (you)" : "") + (user.isAdmin && !user.isCurrentUser ? " \u00b7 Admin" : "");
+      const meta = document.createElement("span");
+      meta.className = "activity-meta";
+      meta.textContent = formatActivityAgo(user);
+      row.append(dot, name, meta);
+      activityList.appendChild(row);
+    }
+    if (!activityList.children.length) {
+      const empty = document.createElement("p");
+      empty.className = "admin-user-meta";
+      empty.textContent = "No activity recorded yet.";
+      activityList.appendChild(empty);
+    }
+  } catch (error) {
+    activityBanner.classList.remove("is-safe", "is-busy");
+    activityBanner.textContent = "Could not load site activity.";
+  }
+}
+
+if (refreshActivityBtn) {
+  refreshActivityBtn.addEventListener("click", loadActivity);
+}
+
 async function initializeAdminConsole() {
   const allowed = await checkAdminAccess();
   if (!allowed) {
@@ -592,7 +656,8 @@ async function initializeAdminConsole() {
   }
 
   setMessage("Loading users...");
-  await Promise.all([loadUsers(), loadSmtpSettings(), loadBackups()]);
+  await Promise.all([loadUsers(), loadSmtpSettings(), loadBackups(), loadActivity()]);
+  setInterval(loadActivity, 30000);
   setMessage("Admin console ready.", "success");
 }
 

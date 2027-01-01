@@ -3638,3 +3638,70 @@ button.graph-link {
 .current-account-credit-due.overdue {
   color: var(--bad);
 }
+
+/* Admin site activity */
+.admin-activity-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.activity-banner {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.activity-banner.is-safe {
+  color: var(--good);
+  border-color: var(--good);
+}
+
+.activity-banner.is-busy {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.activity-row.is-recent {
+  opacity: 0.65;
+}
+
+.activity-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.activity-row.is-online .activity-dot {
+  background: var(--good);
+}
+
+.activity-name {
+  font-weight: 700;
+}
+
+.activity-meta {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: right;
+}
